@@ -140,9 +140,9 @@ One shared core for every customer; customers differ by **data**, not by code fo
 
 ## Knowledge graph (M3)
 
-- Four core tables: `ontology_entity_types`, `ontology_relation_types`, `graph_nodes`,
-  `graph_edges`. Node and edge attributes are JSONB validated against the ontology's JSON
-  Schema; endpoint types are validated by the ontology service on write.
+- Core tables: the ontology tables, `graph_nodes` (+ `graph_node_identifiers`, `_aliases`,
+  `_merges`) and `graph_edges` (M3.3). Node and edge attributes are JSONB validated by the
+  tenant's `ResolvedOntology` on write; endpoint types are validated on write.
 - Edges are bi-temporal: `valid_from/valid_to` (true in the world) and
   `recorded_from/recorded_to` (known to the system). **Never update an assertion in place**:
   close `recorded_to` and insert the new version.
@@ -152,6 +152,14 @@ One shared core for every customer; customers differ by **data**, not by code fo
   (ALLOCATION, CAUSAL_RULE), not hyperedges.
 - Traversals have a depth limit, cycle protection, tenant and relation-type filters and a
   statement timeout.
+- **Node identity (M3.2).** Canonical id, external identifier and alias are different things.
+  An external identifier is unique per (tenant, source system, entity type, key), enforced by
+  the primary key and written with `ON CONFLICT`; an alias is never identity. Register through
+  `EntityRegistry.register` (get-or-create by identifier). Lookups answer with the canonical
+  node; alias lookups return every candidate. Never merge on similarity.
+- A node records the ontology snapshot (`validated_under`) that validated it; reads never
+  re-validate. Merges are explicit (who, why, evidence), never delete, and are reversed by
+  `unmerge`; a merge locks both nodes. Link tables reference nodes by `(tenant_id, node_id)`.
 
 ## Events and execution
 

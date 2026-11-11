@@ -10,6 +10,7 @@ import pytest
 import tracer.modules.decisioning.domain.events
 import tracer.modules.execution.domain.events
 import tracer.modules.ingestion.domain.report
+import tracer.modules.knowledge.domain.node_events
 import tracer.modules.supply_chain.domain.events  # noqa: F401  # registers the event classes
 from tests.support import T0
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
@@ -38,12 +39,18 @@ def all_event_classes() -> list[type[DomainEvent]]:
 
 def test_every_event_declares_a_unique_namespaced_type() -> None:
     classes = all_event_classes()
-    assert len(classes) == 18  # update deliberately when an event type is added
+    assert len(classes) == 24  # update deliberately when an event type is added
     types = [cls.EVENT_TYPE for cls in classes]
     assert len(set(types)) == len(types)
     for cls in classes:
         context, _, name = cls.EVENT_TYPE.partition(".")
-        assert context in {"ingestion", "supply_chain", "decisioning", "execution"}, cls
+        assert context in {
+            "ingestion",
+            "supply_chain",
+            "knowledge",
+            "decisioning",
+            "execution",
+        }, cls
         assert name.islower(), cls
         assert cls.SCHEMA_VERSION >= 1
 

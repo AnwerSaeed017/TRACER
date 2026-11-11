@@ -64,6 +64,7 @@ select = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]   # assert and fake credentials are fine in tests
 "migrations/**" = ["N999", "E501"]   # generated SQL strings are not wrapped by hand
+"scripts/render_ontology.py" = ["E501"]   # embedded HTML/JS template
 
 [tool.mypy]
 python_version = "3.12"

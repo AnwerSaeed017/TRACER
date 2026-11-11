@@ -27,8 +27,10 @@ from tracer.modules.ingestion.application.intake import (
     ReceivesDisruptionReports,
 )
 from tracer.modules.knowledge.adapters.persistence.unit_of_work import (
+    SqlAlchemyGraphUnitOfWork,
     SqlAlchemyOntologyUnitOfWork,
 )
+from tracer.modules.knowledge.application.entity_registry import EntityRegistry
 from tracer.modules.knowledge.application.ontology_registry import OntologyRegistry
 from tracer.modules.supply_chain.adapters.messaging.report_consumer import (
     DisruptionReportConsumer,
@@ -60,6 +62,7 @@ class Container:
     event_handlers: tuple[EventHandler, ...]
     outbox_dispatcher: OutboxDispatcher
     ontology_registry: OntologyRegistry
+    entity_registry: EntityRegistry
 
     async def aclose(self) -> None:
         """Release pooled connections. Called once when the process shuts down."""
@@ -98,6 +101,9 @@ def build_container(
         return SqlAlchemySupplyChainUnitOfWork(session_factory, clock, context)
 
     disruption_intake = DisruptionReportIntake(ingestion_unit_of_work, clock)
+    ontology_registry = OntologyRegistry(
+        lambda: SqlAlchemyOntologyUnitOfWork(session_factory), clock
+    )
     # The extractor is the seam for M5: a model-based extractor replaces the keyword baseline
     # here, and nothing else changes.
     email_intake = EmailIntake(
@@ -127,7 +133,9 @@ def build_container(
             worker_id or default_worker_id(),
             jitter,
         ),
-        ontology_registry=OntologyRegistry(
-            lambda: SqlAlchemyOntologyUnitOfWork(session_factory), clock
+        ontology_registry=ontology_registry,
+        # Graph writes validate against the tenant's current ontology, read through the registry.
+        entity_registry=EntityRegistry(
+            lambda: SqlAlchemyGraphUnitOfWork(session_factory, clock), ontology_registry, clock
         ),
     )

@@ -6,6 +6,7 @@ datetime -> ISO 8601; enums -> their value; units of measure -> their code;
 sets -> sorted lists (stable order); dataclasses -> objects of their fields.
 """
 
+from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -40,6 +41,8 @@ def to_json_value(value: object) -> Any:
         return sorted((to_json_value(item) for item in value), key=str)
     if isinstance(value, tuple | list):
         return [to_json_value(item) for item in value]
+    if isinstance(value, Mapping):
+        return {str(key): to_json_value(item) for key, item in value.items()}
     if is_dataclass(value) and not isinstance(value, type):
         return {f.name: to_json_value(getattr(value, f.name)) for f in fields(value)}
     raise TypeError(f"cannot serialise {type(value).__name__} into an event payload")

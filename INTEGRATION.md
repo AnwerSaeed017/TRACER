@@ -31,6 +31,20 @@ tracer token issue --tenant <tenant id> --name "Petra" --role planner
 
 A token is shown once, stored only as a hash, and used as `Authorization: Bearer <token>`.
 
+**Single sign-on.** People can use their company account instead of a token, through any OpenID Connect
+provider (Entra ID, Okta, Google Workspace, Keycloak). Register TRACER there as a web application with the
+redirect address `https://<your TRACER>/` and set:
+
+```bash
+IDENTITY_PROVIDERS='[{"name": "acme", "label": "Acme", "tenant_id": "<tenant id>",
+  "issuer": "https://login.example.com/acme", "client_id": "...", "client_secret": "...",
+  "roles": {"supply-planners": "planner", "supply-leads": "approver"}}]'
+```
+
+`roles` maps groups of your directory to the roles above. Somebody in none of them does not get in. A
+sign-in lasts 8 hours, so whoever leaves the company is out the next day at the latest. SAML is not
+supported.
+
 ## 2. Master data
 
 `tracer import file.json --tenant <id>`, or `POST /api/v1/master-data` with an admin's token. At most
@@ -94,6 +108,8 @@ A token is shown once, stored only as a hash, and used as `Authorization: Bearer
 - Amounts are text with a currency or a unit, never bare numbers. Times carry a time zone.
 - Something missing does not stop planning. It is listed on the case ("no price, so buying there is
   not considered").
+- When an order is delivered, send its `delivered_at`. *What worked* then compares what plans promised
+  with what happened.
 - `GET /api/v1/ontology` lists every type, relation and attribute, including your own extensions.
 
 **Keep it fresh.** Before anything is carried out, a plan is checked again on the newest data, so an
@@ -105,9 +121,10 @@ the plan, so your ERP should have booked a confirmed operation by then.
 ## 3. News about disruptions
 
 **Emails.** Forward the mailbox through any inbound-email service that can post the raw message to
-`POST /webhooks/<source>/emails`. Codes in the text are recognised if they look like `SUP-001`,
-`SHIP-501`, `SKU-P9`, `ORD-101`, `PORT-KHI`, `CAR-01`, `WH-KHI`. Other number formats are not
-recognised in emails yet; send a structured report instead.
+`POST /webhooks/<source>/emails`. Your own codes and names are recognised as soon as they are in the master
+data: "4500012345", "Shenzhen Flow", "Karachi port". A number needs at least five digits to count as a
+code. An email in which no disruption is recognised is not thrown away: it is listed under *Cases* until
+somebody turns it into a report or puts it aside.
 
 **Structured reports** from a portal, TMS or carrier: `POST /webhooks/<source>/disruption-reports`.
 
@@ -133,8 +150,8 @@ is with the `CONNECTORS` setting: one address for `erp`, one for `wms`; they may
 |---|---|---|
 | `reserve_stock`, `release_stock` | WMS | `product`, `lot`, `order` |
 | `transfer_stock` | WMS | `product`, `lot`, `order`, `from_site`, `to_site` |
-| `allocate_inbound` | ERP | `product`, `shipment`, `order` |
-| `create_purchase_order` | ERP | `product`, `supplier` |
+| `allocate_inbound`, `release_inbound` | ERP | `product`, `shipment`, `order` |
+| `create_purchase_order` | ERP | `product`, `supplier`, `to_site` (where it is needed) |
 | `expedite_shipment` | ERP | `shipment` (no quantity) |
 | `notify_customer` | ERP | `order`, `new_date` (no quantity) |
 
@@ -149,8 +166,35 @@ Three rules make this safe:
    `create_purchase_order`, `expedite_shipment` and `notify_customer` are never reversed, so they are
    sent last.
 
+Releasing something that was never allocated is a success, not an error.
+
 `src/tracer/entrypoints/simulator/app.py` is a complete example, and can be told to misbehave
-(`POST /faults`), which is the best way to try your own error handling.
+(`POST /faults`), which is the best way to try your own error handling. A slow ERP is fine: set
+`CONNECTOR_TIMEOUT_SECONDS` up to 120.
+
+### Odoo 18
+
+This connector exists. It exports the master data and carries out all operations, and needs no add-on in
+Odoo:
+
+```bash
+docker run --env-file odoo.env tracer \
+  uvicorn --factory tracer.entrypoints.odoo.app:create_connector --host 0.0.0.0 --port 8200
+```
+
+`src/tracer/entrypoints/odoo/app.py` lists the settings. Point both `erp` and `wms` in `CONNECTORS` to it.
+
+| TRACER | Odoo |
+|---|---|
+| shipment, expected arrival | receipt, scheduled date |
+| reserve, release stock | reserved quantity of the delivery, with a note on it |
+| allocate, release inbound | *Allocation* on the receipt |
+| transfer, purchase | internal transfer, confirmed purchase order |
+| expedite, tell the customer | a to-do for the person in charge |
+
+Odoo has no field for what a supplier can deliver, what a transfer costs or what sending a receipt faster
+costs. The first two are settings of the connector; expediting is not proposed. Deliveries in one step
+only (not pick, pack, ship). `bash tests/odoo/trial.sh` starts a real Odoo and shows the whole way.
 
 ## 5. Rules
 
@@ -162,6 +206,8 @@ against. Every change is a new version, and every plan records the version it wa
 ## Checklist before going live
 
 - [ ] TLS in front of the API; the database is not reachable from outside.
+- [ ] If TRACER does not own its database: the migrations create the role `tracer_tenant`, which needs
+      `CREATEROLE` once. An application that logs in as somebody else: `GRANT tracer_tenant TO <login>`.
 - [ ] Secrets come from your secret store as environment variables.
 - [ ] Database backups are running, and a restore was tried. The database holds all state.
 - [ ] A test disruption went through report, approval and execution in your ERP's test system.
@@ -171,9 +217,9 @@ against. Every change is a new version, and every plan records the version it wa
 
 ## Limits today
 
-- Sign-in is by token. Single sign-on (OIDC, SAML) is not built.
 - Goods are planned in counted units; conversion between units (a pallet of 40) is not used in plans.
 - No production planning: a late component does not delay the product it goes into.
-- If an order had goods of one shipment allocated and a new plan serves it from another, the old
-  inbound allocation is not released automatically.
-- Actual delivery dates are not compared with the predictions yet.
+- What cancelling a purchase costs is not known to TRACER; it says that the purchase stands.
+- The keyword reader can be misled by text written to mislead it. It cannot do more than open a case: a
+  person approves every plan.
+- Emails are read in English.

@@ -11,7 +11,7 @@ lives in `decision_logs/`; this file is how the code is built.
   one meets its acceptance criteria. Order: M0 foundation, M1 domain, M2 ingestion,
   M3 knowledge graph, M4 retrieval, M5 reasoning, M6 decisioning, M7 orchestration,
   M8 governance and execution, M9 evaluation and observability, M10 product and deployment.
-  All are built (30 December 2026); what is deliberately missing is listed at the end of each log.
+  All are built (31 December 2026); what is deliberately missing is listed at the end of each log.
 - Every component goes **Learn → Design → Test → Implement → Validate → Document**.
 - Every part that is built gets an entry in `decision_logs/` (context, options considered,
   decision, consequences, how it was verified). Code without a decision log entry is not done.
@@ -23,7 +23,8 @@ lives in `decision_logs/`; this file is how the code is built.
 
 ```
 src/tracer/
-  entrypoints/   how the outside world calls in: http/ (FastAPI), cli/, workers/ (later)
+  entrypoints/   how the outside world calls in: http/ (FastAPI), cli/, workers/; and what runs
+                 beside TRACER from the same image: odoo/ (connector), simulator/, demo/
   bootstrap/     composition root: builds and wires every concrete object
   modules/       business capabilities, each: domain/ application/ adapters/
                  supply_chain ingestion knowledge retrieval memory reasoning decisioning
@@ -32,7 +33,8 @@ src/tracer/
   shared/        shared kernel, pure Python: typed ids, Money, Quantity, TimeRange, Clock,
                  domain errors, AggregateRoot/DomainEvent, health contract
 migrations/      Alembic revisions (0001_baseline.py, 0002_...)
-tests/           unit/ integration/ architecture/ evaluation/ (real models, run by hand)
+tests/           unit/ integration/ architecture/ evaluation/ (real models, run by hand),
+                 odoo/ (a real Odoo), deployment.py (a running installation from outside, load)
 apps/web/        the web app: React + TypeScript, built into static files the API serves
 INTEGRATION.md   how a company connects its systems (its example is imported by a test)
 Dockerfile, compose.yaml   one image for API and worker; a trial with a simulated ERP
@@ -114,7 +116,10 @@ One shared core for every customer; customers differ by **data**, not by code fo
   wrapped in `op.f(...)` (otherwise the naming convention is applied twice).
   Never edit a migration that has been merged. `tests/integration` fails if models and
   migrations disagree.
-- Every business table has `tenant_id`; every query filters on it.
+- Every business table has `tenant_id`; every query filters on it. **Row-level security** is the second
+  lock: sessions are guarded (`platform/database/tenancy.py`), and whoever identifies the caller names the
+  tenant (`work_for`, `tenant_scope`). A new tenant table needs its policy in the same migration
+  (`tests/integration/test_tenant_isolation.py` fails without one).
 - **Saving an aggregate saves its events**: the repository writes pending events to the
   outbox in the same session, and updates with `WHERE version = <loaded version>`
   (optimistic concurrency, `ConcurrencyConflictError`).
@@ -269,6 +274,8 @@ One shared core for every customer; customers differ by **data**, not by code fo
 | Unit | `tests/unit/` | No network, no database; fakes from `tests/fakes.py` |
 | Integration | `tests/integration/` | Real PostgreSQL via `TEST_DATABASE_URL` (name must end `_test`) |
 | Architecture | `tests/architecture/` | Import contracts hold |
+| Browser | `apps/web/e2e/` | A fresh Docker installation, one company per scenario; what a buyer does, by role |
+| Real ERP | `tests/odoo/` | `bash tests/odoo/trial.sh`: every operation twice and undone, then one full case |
 | Evaluation | `tests/evaluation/` | `uv run python -m tests.evaluation`; costs model calls, not in CI |
 
 - Test behaviour and failure paths, not implementation details. Every bug fix starts with a
@@ -298,4 +305,4 @@ the right status; each model change has a reviewed migration; the decision log i
 
 Windows 11 development machine; PostgreSQL 16 installed locally (`D:\postgre sql\bin`);
 databases `tracer` and `tracer_test`. Use `uv` for everything Python. Keep caches, data and
-large files on D:. The Docker disk is on C: (nearly full): images are built in CI.
+large files on D:, also Docker's (`D:\Docker`).

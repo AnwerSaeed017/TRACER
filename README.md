@@ -34,16 +34,15 @@ To connect a company's systems, see [INTEGRATION.md](INTEGRATION.md).
 ```bash
 # with Docker
 export POSTGRES_PASSWORD=choose-one SIMULATOR_TOKEN=choose-another
+export DEMO_TENANT=7f0c1d4e-0000-4000-8000-000000000001   # no sign-in needed; invented data only
 export CONNECTORS='[
   {"tenant_id": "7f0c1d4e-0000-4000-8000-000000000001", "target": "erp", "base_url": "http://simulator:8100", "token": "choose-another"},
   {"tenant_id": "7f0c1d4e-0000-4000-8000-000000000001", "target": "wms", "base_url": "http://simulator:8100", "token": "choose-another"}]'
 docker compose --profile demo up --build --detach
-docker compose run --rm api tracer token issue --name "Amir" --role approver \
-  --tenant 7f0c1d4e-0000-4000-8000-000000000001
 ```
 
-Open <http://127.0.0.1:8000>, sign in with the token, choose *Report* and report congestion at
-`PORT-KHI`. The demo company's ERP and WMS are simulated.
+Open <http://127.0.0.1:8000>, look around as *Approver* and let something happen to the demo company.
+Its ERP and WMS are simulated.
 
 ## Requirements
 
@@ -95,7 +94,12 @@ Invalid values stop start-up with a message naming the setting.
 | `GROQ_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_BASE_URL` | unset | of the provider you chose |
 | `LLM_TIMEOUT_SECONDS` / `LLM_DAILY_TOKEN_BUDGET` | `60` / `200000` | over budget: the deterministic way |
 | `JUDGE_LLM_PROVIDER` / `_MODEL` | `none` | grades texts in the evaluation; another provider than the agent |
-| `PLANNER_TIME_LIMIT_SECONDS` | `5` | per kind of plan; then the best plan found so far is used |
+| `IDENTITY_PROVIDERS` | `[]` | single sign-on, see [INTEGRATION.md](INTEGRATION.md#1-tenant-and-people) |
+| `DEMO_TENANT` | unset | anybody who opens the page may use this tenant; invented data only |
+| `PLANNER_TIME_LIMIT_SECONDS` | `15` | per case; then the best plan found so far is used |
+| `WORKFLOW_CONCURRENCY` | `4` | cases one worker works on at once |
+| `HTTP_PROCESSES` | `1` (compose: `2`) | one uses one CPU |
+| `PUBLISHED_PORT` | `8000` | compose only |
 | `WORKFLOW_POLL_INTERVAL_SECONDS` | `1` | idle wait of the worker between cases |
 | `WEB_DIR` | `apps/web/dist` | the built web app |
 
@@ -166,6 +170,12 @@ uv run lint-imports
 uv run pytest -n 4                       # integration tests need TEST_DATABASE_URL
 npm --prefix apps/web test
 uv run python -m tests.evaluation        # how good the answers are; uses the configured models
+
+# against running installations, with Docker; each starts from nothing
+node apps/web/e2e/environment.mjs && docker compose --env-file apps/web/e2e/.env --profile demo \
+  up --build --detach --wait api worker simulator keycloak && npm --prefix apps/web run e2e
+bash tests/odoo/trial.sh                 # a disruption from the report to the documents in Odoo
+uv run python -m tests.deployment load   # a large company and many readers; see the file
 ```
 
 The last measurement is in [tests/evaluation/results.json](tests/evaluation/results.json).

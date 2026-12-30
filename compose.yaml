@@ -11,6 +11,10 @@ x-tracer: &tracer
     DATABASE_URL: postgresql+asyncpg://tracer:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/tracer
     WEBHOOK_SOURCES: ${WEBHOOK_SOURCES:-[]}
     CONNECTORS: ${CONNECTORS:-[]}
+    IDENTITY_PROVIDERS: ${IDENTITY_PROVIDERS:-[]}
+    DEMO_TENANT: ${DEMO_TENANT:-} # anybody who can open the page may use this tenant
+    WORKFLOW_CONCURRENCY: ${WORKFLOW_CONCURRENCY:-4}
+    HTTP_PROCESSES: ${HTTP_PROCESSES:-2}
     AGENT_LLM_PROVIDER: ${AGENT_LLM_PROVIDER:-none}
     AGENT_LLM_MODEL: ${AGENT_LLM_MODEL:-}
     GROQ_API_KEY: ${GROQ_API_KEY:-}
@@ -40,7 +44,7 @@ services:
 
   api:
     <<: *tracer
-    ports: ["127.0.0.1:8000:8000"] # put a TLS proxy in front before anyone else can reach it
+    ports: ["127.0.0.1:${PUBLISHED_PORT:-8000}:8000"] # put a TLS proxy in front before anyone else can reach it
     healthcheck:
       test: python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready')"
       interval: 10s

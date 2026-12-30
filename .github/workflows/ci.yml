@@ -94,14 +94,57 @@ jobs:
     env:
       POSTGRES_PASSWORD: throwaway # of a container that lives for this job
       SIMULATOR_TOKEN: throwaway
+      TENANT: 7f0c1d4e-0000-4000-8000-000000000001
+      CONNECTORS: >-
+        [{"tenant_id": "7f0c1d4e-0000-4000-8000-000000000001", "target": "erp",
+          "base_url": "http://simulator:8100", "token": "throwaway"},
+         {"tenant_id": "7f0c1d4e-0000-4000-8000-000000000001", "target": "wms",
+          "base_url": "http://simulator:8100", "token": "throwaway"}]
     steps:
       - uses: actions/checkout@v4
       - name: Start everything
         run: docker compose --profile demo up --build --detach --wait --wait-timeout 180 api worker simulator
-      - name: Load the demo company and see the web app
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: See the web app, then take a disruption from the report to the ERP
         run: |
           docker compose run --rm api tracer demo
           curl --fail --silent http://127.0.0.1:8000/health/ready
           curl --fail --silent http://127.0.0.1:8000/ | grep -q "<title>"
+          TRACER_TOKEN=$(docker compose exec -T api tracer token issue --tenant "$TENANT" --name CI --role approver)
+          export TRACER_TOKEN
+          uv run --locked python -m tests.deployment story
       - if: failure()
         run: docker compose logs
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm --prefix apps/web ci
+      - name: A fresh installation with a company for every scenario
+        run: |
+          node apps/web/e2e/environment.mjs
+          docker compose --env-file apps/web/e2e/.env --profile demo up --build --detach --wait --wait-timeout 240 api worker simulator keycloak
+      - name: What a buyer does, in a browser
+        run: npm --prefix apps/web run e2e
+      - if: failure()
+        run: docker compose --env-file apps/web/e2e/.env logs api worker
+
+  odoo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: From a late receipt to the documents in a real Odoo
+        run: bash tests/odoo/trial.sh

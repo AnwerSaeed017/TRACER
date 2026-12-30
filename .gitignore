@@ -32,3 +32,7 @@ Thumbs.db
 # Web app
 node_modules/
 *.tsbuildinfo
+
+# Browser tests: generated settings and accounts of a throwaway installation
+apps/web/e2e/.realm.json
+test-results/

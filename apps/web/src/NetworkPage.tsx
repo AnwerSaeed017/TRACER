@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Edge, Neighbourhood, Node, Ontology } from "./api";
 import { useOpenDocument, type PageProps } from "./App";
-import { moment, value, words } from "./format";
+import { moment, value, plural, words } from "./format";
 import { useApi } from "./useApi";
 
 const ROW = 34;
@@ -24,6 +24,10 @@ export function NetworkPage({ id }: PageProps) {
     event.preventDefault();
     setQuery(String(new FormData(event.currentTarget).get("q")).trim());
   };
+  const list = (kind: string) => {
+    setQuery("");
+    setType(kind);
+  };
   // An exact code or name needs no second click.
   const exact = found.data?.certainty === "resolved" ? found.data.items[0]?.id : undefined;
   useEffect(() => {
@@ -35,13 +39,13 @@ export function NetworkPage({ id }: PageProps) {
     <div className="network">
       <aside aria-label="Find">
         <form className="finder" onSubmit={search}>
-          <input name="q" aria-label="Code or name" placeholder="Code or name" />
+          <input name="q" aria-label="Code or name" placeholder="Supplier, order, product" />
           <button>Find</button>
         </form>
         <label>
-          Or list all of one kind
+          Or browse by type
           <select value={type} onChange={(event) => setType(event.target.value)}>
-            <option value="">Choose a kind</option>
+            <option value="">Choose a type</option>
             {kinds.map((t) => (
               <option key={t.key} value={t.key}>
                 {t.name}
@@ -70,15 +74,51 @@ export function NetworkPage({ id }: PageProps) {
       {id ? (
         <Around key={id} id={id} />
       ) : (
-        <main className="empty">
-          <h1>Everything the system knows about your network</h1>
-          <p>
-            Suppliers, shipments, stock and orders, how they are connected, since when, and which
-            document says so. Find something by its code, such as SHIP-501.
-          </p>
-        </main>
+        <Chain chosen={type} onList={list} />
       )}
     </div>
+  );
+}
+
+/** How goods flow through a company, from where they come to who waits for them. */
+const STAGES: [string, string[]][] = [
+  ["Where goods come from", ["SUPPLIER", "FACTORY", "PRODUCT"]],
+  ["On the way", ["SHIPMENT", "CARRIER", "PORT"]],
+  ["In stock", ["WAREHOUSE", "INVENTORY_LOT", "ALLOCATION"]],
+  ["Who waits for them", ["CUSTOMER_ORDER", "CUSTOMER"]],
+];
+
+function Chain({ chosen, onList }: { chosen: string; onList: (type: string) => void }) {
+  const { data, error } = useApi<Record<string, number>>("/graph/counts");
+  const known = STAGES.flatMap(([, types]) => types);
+  const more = Object.keys(data ?? {}).filter((type) => !known.includes(type));
+  const stages = more.length > 0 ? [...STAGES, ["Everything else", more] as (typeof STAGES)[0]] : STAGES;
+  return (
+    <main className="sheet wide">
+      <h1>Supply network</h1>
+      <p className="lead">
+        Each thing knows what it is connected to, since when, and which document says so. Open
+        one kind of thing, or find something by its code or name.
+      </p>
+      {error && <p className="problem">{error}</p>}
+      <ol className="chain">
+        {stages.map(([stage, types]) => (
+          <li key={stage}>
+            <h2>{stage}</h2>
+            {types.filter((type) => !data || data[type]).map((type) => (
+              <button
+                key={type}
+                aria-pressed={type === chosen}
+                onClick={() => onList(type)}
+              >
+                <b>{data ? (data[type] ?? 0).toLocaleString("en") : ""}</b>{" "}
+                {data?.[type] === 1 ? words(type) : plural(words(type))}
+              </button>
+            ))}
+          </li>
+        ))}
+      </ol>
+    </main>
   );
 }
 

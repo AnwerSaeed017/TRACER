@@ -51,12 +51,12 @@ export function Why({ analysis }: { analysis: Analysis }) {
               </li>
             ))}
           </ul>
-          {evidence.flatMap((e) =>
-            (e.withheld ?? []).map((text) => (
-              <p className="problem" key={e.document_id + text}>
-                “{e.title}” contains text addressed to this software. It was not used: “{text}”
+          {[...new Map(evidence.flatMap((e) => (e.withheld ?? []).map((text) => [text, e.title])))].map(
+            ([text, title]) => (
+              <p className="problem" key={text}>
+                “{title}” contains text addressed to this software. It was not used: “{text}”
               </p>
-            )),
+            ),
           )}
         </section>
       )}

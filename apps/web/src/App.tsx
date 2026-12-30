@@ -1,12 +1,15 @@
-import { createContext, useContext, useEffect, useState, type FormEvent } from "react";
-import { call, session, type Me, type SourceDocument } from "./api";
+import { createContext, useContext, useEffect, useState } from "react";
+import { session, type CasePage, type Me, type SourceDocument } from "./api";
 import { CasesPage } from "./cases/CasesPage";
 import { moment } from "./format";
+import { Jump } from "./Jump";
 import { LearningPage } from "./LearningPage";
 import { NetworkPage } from "./NetworkPage";
 import { RulesPage } from "./RulesPage";
+import { SignIn } from "./SignIn";
 import { SystemPage } from "./SystemPage";
-import { useAction, useApi } from "./useApi";
+import { useTheme } from "./theme";
+import { useApi } from "./useApi";
 
 const PAGES = {
   cases: ["Cases", CasesPage],
@@ -16,8 +19,9 @@ const PAGES = {
   system: ["System", SystemPage],
 } as const;
 
-type PageProps = { id: string | undefined; me: Me };
-export type { PageProps };
+/** The open cases are read once, for the count in the menu and for the pages. */
+export type OpenCases = { data: CasePage | undefined; error: string | undefined; reload: () => Promise<void> };
+export type PageProps = { id: string | undefined; me: Me; open: OpenCases };
 
 /** Opens a source document from anywhere, with the quoted words marked. */
 const OpenDocument = createContext<(id: string, quote?: string) => void>(() => {});
@@ -41,14 +45,33 @@ export function App() {
 function Desk() {
   const [route, setRoute] = useState(readRoute);
   const [document, setDocument] = useState<{ id: string; quote?: string } | null>(null);
+  const [jumping, setJumping] = useState(false);
+  const { theme, toggle } = useTheme();
   const me = useApi<Me>("/me");
+  const open = useApi<CasePage>("/cases?show=open&limit=100", 5);
+  const waiting = open.data?.items.filter((c) => c.needs).length ?? 0;
   useEffect(() => {
     const changed = () => setRoute(readRoute());
+    const pressed = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setJumping(true);
+      }
+    };
     window.addEventListener("hashchange", changed);
-    return () => window.removeEventListener("hashchange", changed);
+    window.addEventListener("keydown", pressed);
+    return () => {
+      window.removeEventListener("hashchange", changed);
+      window.removeEventListener("keydown", pressed);
+    };
   }, []);
   const [title, Page] = PAGES[route.page];
-  useEffect(() => void (window.document.title = `${title} | TRACER`), [title]);
+  useEffect(() => {
+    window.document.title = `${waiting ? `(${waiting}) ` : ""}${title} | TRACER`;
+  }, [title, waiting]);
+  useEffect(() => {
+    window.scrollTo(0, 0); // in braces: newer browsers return a promise from it
+  }, [route.page, route.id]);
 
   return (
     <OpenDocument value={(id, quote) => setDocument({ id, quote })}>
@@ -60,63 +83,43 @@ function Desk() {
           {Object.entries(PAGES).map(([key, [label]]) => (
             <a key={key} href={`#/${key}`} aria-current={key === route.page ? "page" : undefined}>
               {label}
+              {key === "cases" && waiting > 0 && (
+                <b className="count" title={`${waiting} need attention`}>
+                  {waiting}
+                </b>
+              )}
             </a>
           ))}
         </nav>
-        {me.data && (
-          <span className="who">
-            {me.data.name}, {me.data.role} at {me.data.tenant}
-          </span>
-        )}
-        <button className="quiet" onClick={session.end}>
-          Sign out
+        <button className="find" onClick={() => setJumping(true)}>
+          Find<span className="roomy"> anything</span> <kbd>Ctrl K</kbd>
         </button>
+        <button className="quiet" onClick={toggle}>
+          {theme === "day" ? "Dark" : "Light"}
+          <span className="roomy"> mode</span>
+        </button>
+        {me.data && (
+          <details className="who">
+            <summary>{me.data.name}</summary>
+            <div>
+              <p>
+                {me.data.role} at {me.data.tenant}
+              </p>
+              <button onClick={session.end}>Sign out</button>
+            </div>
+          </details>
+        )}
       </header>
+      {jumping && (
+        <Jump
+          pages={Object.entries(PAGES).map(([key, [label]]) => ({ href: `#/${key}`, title: label, kind: "Page" }))}
+          onClose={() => setJumping(false)}
+        />
+      )}
       {me.error && <p className="problem page">{me.error}</p>}
-      {me.data && <Page id={route.id} me={me.data} />}
+      {me.data && <Page id={route.id} me={me.data} open={open} />}
       {document && <DocumentView {...document} onClose={() => setDocument(null)} />}
     </OpenDocument>
-  );
-}
-
-function SignIn({ onDone }: { onDone: () => void }) {
-  const { busy, error, run } = useAction();
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const token = String(new FormData(event.currentTarget).get("token")).trim();
-    void run("sign in", async () => {
-      session.start(token);
-      try {
-        await call<Me>("GET", "/me");
-      } catch (problem) {
-        sessionStorage.clear();
-        throw problem;
-      }
-      onDone();
-    });
-  };
-  return (
-    <main className="signin">
-      <form onSubmit={submit}>
-        <h1>TRACER</h1>
-        <p>See what a disruption will do to your orders, and decide what to do about it.</p>
-        <label>
-          Access token
-          <input name="token" type="password" autoComplete="current-password" required autoFocus />
-        </label>
-        <button className="primary" disabled={busy !== null}>
-          Sign in
-        </button>
-        {error && (
-          <p className="problem" role="alert">
-            {error === "authentication failed"
-              ? "This token is not valid, or it has expired. Ask your administrator for a new one."
-              : error}
-          </p>
-        )}
-        <p className="hint">Your administrator issues tokens. Closing this tab signs you out.</p>
-      </form>
-    </main>
   );
 }
 

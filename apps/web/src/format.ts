@@ -17,6 +17,14 @@ export const moment = (iso: string) =>
     minute: "2-digit",
   });
 
+/** How long until then, in the unit someone would say it in. */
+export function timeLeft(until: string, now = Date.now()): string {
+  const hours = Math.floor((Date.parse(until) - now) / 3_600_000);
+  if (hours < 0) return "too late";
+  if (hours < 1) return "less than an hour left";
+  return hours < 48 ? `${count(hours, "hour")} left` : `${count(Math.floor(hours / 24), "day")} left`;
+}
+
 export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** "late_share_port" and "PASSES_THROUGH" are keys; people read "Late share port". */
@@ -24,6 +32,10 @@ export function words(key: string): string {
   const text = key.split(".").at(-1)!.replaceAll("_", " ").toLowerCase();
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
+
+/** "Factory" becomes "Factories". */
+export const plural = (word: string) =>
+  /[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : `${word}s`;
 
 const STRATEGIES: Record<string, string> = {
   balanced: "Lowest expected cost",

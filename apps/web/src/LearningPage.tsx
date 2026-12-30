@@ -16,7 +16,13 @@ export function LearningPage() {
             `${count(data.late_orders_avoided, "late order")} avoided`}
       </h1>
       <p className="lead">
-        Avoided orders are what the plans predicted. Actual deliveries are not reported back yet.
+        {data.deliveries.delivered === 0
+          ? "Avoided orders are what the plans predicted. The outcome appears once your ERP reports deliveries."
+          : `${data.deliveries.delivered} of ${count(data.deliveries.promised, "order")} in these plans ` +
+            `${data.deliveries.delivered === 1 ? "has" : "have"} been delivered so far, ` +
+            (data.deliveries.later_than_promised === 0
+              ? "none later than its plan said."
+              : `${data.deliveries.later_than_promised} later than its plan said.`)}
       </p>
       <section>
         <h2>What tends to work</h2>
@@ -59,10 +65,19 @@ export function LearningPage() {
       {data.recent.length > 0 && (
         <section>
           <h2>Finished cases</h2>
-          <ul className="plain">
+          <ul className="finished">
             {data.recent.map((e) => (
               <li key={e.case_id}>
-                <a href={`#/cases/${e.case_id}`}>{day(e.happened_at)}</a>: {e.summary}
+                <a href={`#/cases/${e.case_id}`}>
+                  {words(e.kind)}, {day(e.happened_at)}
+                </a>
+                <p>{e.summary}</p>
+                {e.delivered > 0 && (
+                  <small className={e.later.length > 0 ? "wrong" : undefined}>
+                    {e.delivered} of {count(e.promised, "order")} delivered
+                    {e.later.length > 0 ? `; later than planned: ${e.later.join(", ")}` : ", as planned"}
+                  </small>
+                )}
               </li>
             ))}
           </ul>

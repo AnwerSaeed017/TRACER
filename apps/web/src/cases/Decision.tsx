@@ -1,7 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { call, type Attempt, type Case, type Me, type Plan } from "../api";
-import { count, money, moment, strategy, words } from "../format";
+import { count, money, moment, strategy, timeLeft, words } from "../format";
 import { useAction } from "../useApi";
+import { headline } from "./needs";
 
 type Props = { data: Case; me: Me; onChanged: (next: Case) => void };
 
@@ -23,6 +24,7 @@ export function Decision({ data, me, onChanged }: Props) {
   const plan = data.plan;
   const mayPlan = me.role !== "viewer";
   const mayApprove = me.role === "approver" || me.role === "admin";
+  const actions = data.analysis.proposal?.actions.length ?? 0;
   const working = !data.closure && data.needs === null;
 
   let content: ReactNode;
@@ -85,10 +87,13 @@ export function Decision({ data, me, onChanged }: Props) {
     content = (
       <>
         <h2>{strategy(data.analysis.proposal?.strategy ?? "")}</h2>
-        <p className="cost">
-          {money(plan.cost)} <span>to spend now</span>
-        </p>
-        <p>{plan.rationale}</p>
+        <Worth data={data} plan={plan} />
+        {data.decide_by && !plan.expired && (
+          <p className="deadline">
+            Decide by <b>{moment(data.decide_by)}</b> <span>{timeLeft(data.decide_by)}</span>
+          </p>
+        )}
+        <Actions plan={plan} data={data} />
         {plan.approvals.map((a) => (
           <p key={a.by}>
             First approval by {a.by}, {moment(a.at)}. A second person has to approve too.
@@ -102,7 +107,7 @@ export function Decision({ data, me, onChanged }: Props) {
             disabled={busy !== null}
             onClick={() => post("approve", { fingerprint: plan.fingerprint })}
           >
-            {data.connected ? "Approve and carry out" : "Approve"}
+            {data.connected ? `Approve and carry out ${count(actions, "action")}` : "Approve"}
           </button>
         ) : (
           <p className="hint">You cannot approve this plan: {plan.approval_note}.</p>
@@ -112,10 +117,9 @@ export function Decision({ data, me, onChanged }: Props) {
             {plan.approvals_needed === 2 && plan.approvals.length === 0
               ? "Two people have to approve this amount. "
               : ""}
-            Valid until {moment(plan.valid_until)}, policy version {plan.policy_version}.
+            This calculation is valid until {moment(plan.valid_until)}, policy version {plan.policy_version}.
           </p>
         )}
-        <Actions plan={plan} data={data} />
         {mayApprove && (
           <ReasonForm label="Turn it down" ask="What should be different?" busy={busy !== null}
             onSend={(reason) => post("reject", { reason })} />
@@ -151,6 +155,7 @@ export function Decision({ data, me, onChanged }: Props) {
 
   return (
     <aside className="decision" aria-label="Decision">
+      <p className="about">{headline(data)}</p>
       {content}
       {error && (
         <p className="problem" role="alert">
@@ -171,6 +176,50 @@ export function Decision({ data, me, onChanged }: Props) {
   );
 }
 
+/** What the plan is worth next to doing nothing: the figures someone signs for. */
+function Worth({ data, plan }: { data: Case; plan: Plan }) {
+  const proposal = data.analysis.proposal;
+  const nothing = data.analysis.options?.items.find((o) => o.strategy === "do_nothing");
+  if (!proposal || !nothing || proposal.strategy === "do_nothing") return <p>{plan.rationale}</p>;
+  const saves = Number(nothing.expected_total.amount) - Number(proposal.expected_total.amount);
+  const rows: [string, string | number, string | number][] = [
+    ["Spend now", money(nothing.spend), money(proposal.spend)],
+    ["Expected total", money(nothing.expected_total), money(proposal.expected_total)],
+    ["Worst case", money(nothing.worst_total), money(proposal.worst_total)],
+    ["Late orders", nothing.likely.late_orders, proposal.likely.late_orders],
+  ];
+  return (
+    <>
+      <p className="cost">
+        {money({ ...nothing.expected_total, amount: String(saves) })} <span>expected saving</span>
+      </p>
+      <table className="worth">
+        <thead>
+          <tr>
+            <td />
+            <th scope="col">Nobody acts</th>
+            <th scope="col">This plan</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([name, without, withPlan]) => (
+            <tr key={name}>
+              <th scope="row">{name}</th>
+              <td>{without}</td>
+              <td>{withPlan}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {proposal.made_later && proposal.made_later.length > 0 && (
+        <p className="problem">Later than if nobody acts: {proposal.made_later.join(", ")}.</p>
+      )}
+    </>
+  );
+}
+
+const READABLE = 8;
+const WRONG = { failed: true, outcome_unknown: true };
 const DONE: Record<Attempt["status"], string> = {
   pending: "not started",
   executing: "sent, waiting for the answer",
@@ -180,29 +229,52 @@ const DONE: Record<Attempt["status"], string> = {
   outcome_unknown: "no answer yet",
 };
 
+/** Without the codes behind each name; they are in the tooltip, and in full where someone has to
+ *  type them into an ERP. */
+const short = (text: string) => text.replace(/ \([^()]*\)/g, "");
+
 /** The plan's actions, with what became of each once it is carried out. */
 function Actions({ plan, data }: { plan: Plan | null; data: Case }) {
   const actions = data.analysis.proposal?.actions ?? [];
   if (!plan || actions.length === 0) return null;
   const attempts = new Map(data.attempts.map((a) => [a.action_index, a]));
+  const numbered = actions.map((action, i) => ({ action, attempt: attempts.get(i), i }));
+  const list = (of: typeof numbered) => (
+    <ol className="actionlist" aria-label={count(of.length, "action")}>
+      {of.map(({ action, attempt, i }) => (
+        <li key={i} value={i + 1} className={attempt?.status}>
+          {data.needs === "by_hand" ? action.description : <span title={action.description}>{short(action.description)}</span>}
+          {attempt && (
+            <small>
+              {DONE[attempt.status]}
+              {attempt.reference && ` (${attempt.target.toUpperCase()} ${attempt.reference})`}
+              {attempt.problem && `: ${attempt.problem}`}
+            </small>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+  if (actions.length <= READABLE) return list(numbered);
+  // A long plan is read by kind; what went wrong stands on its own.
+  const wrong = numbered.filter(({ attempt }) => attempt && attempt.status in WRONG);
+  const kinds = Map.groupBy(numbered, ({ action }) => action.kind);
   return (
-    <ol className="actionlist" aria-label={count(actions.length, "action")}>
-      {actions.map((action, i) => {
-        const attempt = attempts.get(i);
+    <div className="kinds">
+      {wrong.length > 0 && list(wrong)}
+      {[...kinds].map(([kind, of]) => {
+        const done = of.filter(({ attempt }) => attempt?.status === "committed").length;
         return (
-          <li key={i} className={attempt?.status}>
-            {action.description}
-            {attempt && (
-              <small>
-                {DONE[attempt.status]}
-                {attempt.reference && ` (${attempt.target.toUpperCase()} ${attempt.reference})`}
-                {attempt.problem && `: ${attempt.problem}`}
-              </small>
-            )}
-          </li>
+          <details key={kind}>
+            <summary>
+              {words(kind)}: {of.length}
+              {attempts.size > 0 && `, ${done} done`}
+            </summary>
+            {list(of)}
+          </details>
         );
       })}
-    </ol>
+    </div>
   );
 }
 

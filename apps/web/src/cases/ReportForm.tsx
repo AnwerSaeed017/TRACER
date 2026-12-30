@@ -1,5 +1,5 @@
-import { useRef, useState, type FormEvent } from "react";
-import { call, type Node } from "../api";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { call, type Node, type UnreadEmail } from "../api";
 import { words } from "../format";
 import { useAction } from "../useApi";
 
@@ -23,7 +23,7 @@ const LISTS: Record<string, string> = {
   FACTORY: "facilities",
 };
 
-export function ReportForm(props: { onClose: () => void; onSent: () => void }) {
+export function ReportForm(props: { email?: UnreadEmail; onClose: () => void; onSent: () => void }) {
   const { busy, error, run } = useAction();
   const [affected, setAffected] = useState<Node[]>([]);
   const [found, setFound] = useState<Node[] | null>(null);
@@ -31,11 +31,23 @@ export function ReportForm(props: { onClose: () => void; onSent: () => void }) {
   // One key per opened form: pressing the button twice reports once.
   const key = useRef(crypto.randomUUID());
 
-  const search = () =>
-    void run("search", async () => {
-      const page = await call<{ items: Node[] }>("GET", `/graph/nodes?q=${encodeURIComponent(query)}`);
-      setFound(page.items.filter((n) => n.type in LISTS));
-    });
+  useEffect(() => {
+    if (query.trim().length < 2) return setFound(null);
+    let current = true;
+    const timer = setTimeout(async () => {
+      const q = encodeURIComponent(query.trim());
+      const page = await call<{ items: Node[] }>("GET", `/graph/nodes?q=${q}`).catch(() => null);
+      if (current) setFound(page && page.items.filter((n) => n.type in LISTS));
+    }, 180);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [query]);
+  const add = (node: Node) => {
+    setAffected((old) => [...old.filter((a) => a.id !== node.id), node]);
+    setQuery("");
+  };
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -50,7 +62,7 @@ export function ReportForm(props: { onClose: () => void; onSent: () => void }) {
     void run("send", async () => {
       await call(
         "POST",
-        "/reports",
+        props.email ? `/emails/${props.email.id}/report` : "/reports",
         {
           kind: form.get("kind"),
           summary: form.get("summary"),
@@ -68,10 +80,17 @@ export function ReportForm(props: { onClose: () => void; onSent: () => void }) {
   };
 
   return (
-    <main className="sheet">
+    <main className="sheet page">
       <form className="report" onSubmit={submit}>
         <h1>Report a disruption</h1>
-        <p className="lead">For news that did not arrive by email or from a system, such as a call.</p>
+        {props.email ? (
+          <blockquote>
+            <strong>{props.email.title}</strong>
+            <p>{props.email.text}</p>
+          </blockquote>
+        ) : (
+          <p className="lead">For news that did not arrive by email or from a system, such as a call.</p>
+        )}
         <label>
           What happened?
           <textarea
@@ -79,6 +98,7 @@ export function ReportForm(props: { onClose: () => void; onSent: () => void }) {
             rows={3}
             required
             maxLength={2000}
+            defaultValue={props.email?.title}
             placeholder="Crane breakdown at Port of Karachi, vessels wait"
           />
         </label>
@@ -107,13 +127,10 @@ export function ReportForm(props: { onClose: () => void; onSent: () => void }) {
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
-                  if (query) search();
+                  if (found?.[0]) add(found[0]);
                 }
               }}
             />
-            <button type="button" disabled={!query || busy !== null} onClick={search}>
-              Find
-            </button>
           </div>
           {found?.length === 0 && <p className="hint">Nothing has this code or a similar name.</p>}
           <ul className="plain">
@@ -122,11 +139,7 @@ export function ReportForm(props: { onClose: () => void; onSent: () => void }) {
                 <button
                   type="button"
                   className="link"
-                  onClick={() => {
-                    setAffected((old) => [...old.filter((a) => a.id !== n.id), n]);
-                    setFound(null);
-                    setQuery("");
-                  }}
+                  onClick={() => add(n)}
                 >
                   Add {n.label}
                 </button>{" "}

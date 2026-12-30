@@ -1,8 +1,11 @@
+import { useState } from "react";
 import type { Analysis, Option, OrderOutcome, Outcome } from "../api";
-import { day, strategy } from "../format";
+import { count, day, strategy } from "../format";
 import { lateness, orderRows, timeScale } from "./scale";
 
 type Shipments = NonNullable<Analysis["situation"]>["shipments"];
+
+const FIRST = 12; // a closed port can hit hundreds of orders; the worst come first
 
 const later = (iso: string, days: number) =>
   new Date(Date.parse(iso) + days * 86_400_000).toISOString();
@@ -10,8 +13,12 @@ const later = (iso: string, days: number) =>
 /** One time axis for everything: how far shipments slip, when orders are due, and when they can
  *  be completed, if nobody acts (magenta) and with the plan (blue). */
 export function TimeBoard(props: { shipments: Shipments; impact: Outcome; plan: Option | null }) {
-  const { shipments, impact, plan } = props;
-  const rows = orderRows(impact, plan?.likely);
+  const { impact, plan } = props;
+  const [all, setAll] = useState(false);
+  const every = orderRows(impact, plan?.likely);
+  const rows = all ? every : every.slice(0, FIRST);
+  const shipments = all ? props.shipments : props.shipments.slice(0, FIRST / 2);
+  const more = every.length - rows.length + props.shipments.length - shipments.length;
   const now = new Date().toISOString();
   const { at, ticks } = timeScale([
     now,
@@ -30,7 +37,10 @@ export function TimeBoard(props: { shipments: Shipments; impact: Outcome; plan: 
         {o.late_days > 0 && (
           <i className={`span ${className}`} style={between(o.due_at, o.complete_at)} />
         )}
-        <i className={`dot ${className}`} style={left(o.complete_at)} />
+        <i
+          className={`dot ${className} ${o.late_days > 0 ? "" : "fine"}`}
+          style={left(o.complete_at)}
+        />
       </>
     );
 
@@ -41,7 +51,10 @@ export function TimeBoard(props: { shipments: Shipments; impact: Outcome; plan: 
           <i className="tick" /> due
         </span>
         <span className="key">
-          <i className="dot without" /> if nobody acts
+          <i className="dot without" /> late if nobody acts
+        </span>
+        <span className="key">
+          <i className="dot without fine" /> in time
         </span>
         {acts && (
           <span className="key">
@@ -71,7 +84,7 @@ export function TimeBoard(props: { shipments: Shipments; impact: Outcome; plan: 
                 <i className="span without" style={between(s.arrives_at, arrives)} />
                 <i className="dot without" style={left(arrives)} />
               </div>
-              <span className="result">{s.delay_days} days later</span>
+              <span className="result">{count(s.delay_days, "day")} later</span>
               <div className="tip" role="tooltip">
                 <b>{day(arrives)}</b> expected now
                 <br />
@@ -110,7 +123,7 @@ export function TimeBoard(props: { shipments: Shipments; impact: Outcome; plan: 
               {order.without_disruption ? (
                 <>
                   <br />
-                  It would be {order.without_disruption} days late even without this disruption.
+                  It would be {count(order.without_disruption, "day")} late even without this disruption.
                 </>
               ) : null}
             </div>
@@ -129,6 +142,11 @@ export function TimeBoard(props: { shipments: Shipments; impact: Outcome; plan: 
           <span />
         </div>
       </div>
+      {more > 0 && (
+        <button className="quiet" onClick={() => setAll(true)}>
+          Show all {every.length} orders and {props.shipments.length} shipments
+        </button>
+      )}
     </figure>
   );
 }

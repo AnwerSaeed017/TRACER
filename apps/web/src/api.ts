@@ -10,11 +10,21 @@ export type CaseSummary = {
   status: "detected" | "investigating" | "resolved" | "dismissed";
   detected_at: string;
   run: "queued" | "running" | "waiting" | "done" | "failed" | null;
-  late_orders: number | null;
-  penalty: Amount | null;
+  // Costs are expected totals: spend plus penalties, weighted over the scenarios.
+  late_orders: number | null; // if nobody acts, as the next one
+  if_nothing: Amount | null;
+  late_with_plan: number | null;
+  spend: Amount | null;
+  with_plan: Amount | null;
   proposal: string | null;
   needs: Need | null;
+  decide_by: string | null; // until when the plan waiting for a decision still works
 };
+
+/** An email in which no disruption was recognised and that nobody has judged yet. */
+export type UnreadEmail = { id: string; received_at: string; title: string; text: string };
+
+export type CasePage = { items: CaseSummary[]; next_cursor: string | null };
 
 export type OrderOutcome = {
   id: string;
@@ -30,6 +40,9 @@ export type OrderOutcome = {
 
 export type Outcome = { late_orders: number; penalty: Amount; orders: OrderOutcome[] };
 
+/** Order, product, kind of source, source, quantity. */
+export type Flow = [string, string, "lot" | "shipment" | "offer", string, string];
+
 export type Option = {
   strategy: string;
   recommended: boolean;
@@ -37,9 +50,12 @@ export type Option = {
   expected_total: Amount;
   worst_total: Amount;
   proven_optimal: boolean;
+  decide_by?: string | null; // cases from before this was recorded do not have these two
+  made_later?: string[]; // orders this makes later than if nobody acts
   likely: Outcome;
   scenarios: { name: string; percent: number; late_orders: number; total: Amount }[];
   actions: { kind: string; description: string }[];
+  flows: Flow[];
 };
 
 type Seen = { signal: string; present: boolean; evidence_id: string; quote: string };
@@ -67,8 +83,11 @@ export type Analysis = {
     shipments: { id: string; label: string; arrives_at: string; delay_days: number }[];
     stock_on_hold: string[];
     suppliers: { id: string; label: string }[];
+    intended?: Flow[]; // cases from before this was recorded do not have these three
+    hit?: string[];
+    names?: Record<string, string>;
   };
-  impact?: Outcome;
+  impact?: Outcome & { expected_total: Amount };
   diagnosis?: {
     verdict: string;
     next_question: string | null;
@@ -136,7 +155,7 @@ export type Case = CaseSummary & {
   analysis: Analysis;
 };
 
-export type Me = { name: string; role: "viewer" | "planner" | "approver" | "admin"; tenant: string };
+export type Me = { name: string; role: "viewer" | "planner" | "approver" | "admin"; tenant: string; demo: boolean };
 
 export type Node = { id: string; type: string; label: string; keys: string[] };
 export type Edge = {
@@ -189,7 +208,17 @@ export type Insights = {
   plans_finished: number;
   plans_carried_out: number;
   late_orders_avoided: number;
-  recent: { case_id: string; summary: string; succeeded: boolean; happened_at: string }[];
+  deliveries: { promised: number; delivered: number; later_than_promised: number };
+  recent: {
+    case_id: string;
+    kind: string;
+    summary: string;
+    succeeded: boolean;
+    happened_at: string;
+    promised: number;
+    delivered: number;
+    later: string[];
+  }[];
   patterns: {
     context: string;
     action: string;
@@ -240,7 +269,7 @@ export async function call<T>(
     response = await fetch(`/api/v1${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${session.token()}`,
+        ...(session.token() && { Authorization: `Bearer ${session.token()}` }),
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
         ...headers,
       },

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { call, type Case, type Me } from "../api";
+import { call, type Case, type Me, type Option } from "../api";
 import { count, money, moment, strategy } from "../format";
 import { useAction } from "../useApi";
 
@@ -19,15 +19,32 @@ export function Options({ data, me, shown, onShow, onChanged }: Props) {
   const open = data.status === "investigating" || data.status === "detected";
   const mayPlan = open && me.role !== "viewer";
   const other = items.find((o) => o.strategy === shown && o.strategy !== proposed);
+  const most = Math.max(1, ...items.map((o) => Number(o.worst_total.amount)));
   const post = (path: string, body: unknown) =>
     call<Case>("POST", `/cases/${data.id}/${path}`, body).then(onChanged);
+
+  const nothing = items.length === 1 && Number(items[0]!.worst_total.amount) === 0;
+  if (nothing && !changing)
+    return (
+      <section>
+        <h2>What you can do</h2>
+        <p>
+          Nothing is needed: also if it lasts longer than estimated, no order is late.{" "}
+          {mayPlan && (
+            <button className="link" onClick={() => setChanging(true)}>
+              Plan again
+            </button>
+          )}
+        </p>
+      </section>
+    );
 
   return (
     <section>
       <h2>What you can do</h2>
       <p className="hint">
         Calculated {moment(computed_at)}
-        {because && `, because ${because}`}. Select a row to see its effect on the board.
+        {because && `, because ${because}`}. Select a row to see its effect below.
       </p>
       <table className="options">
         <thead>
@@ -37,6 +54,10 @@ export function Options({ data, me, shown, onShow, onChanged }: Props) {
             <th scope="col">Late orders</th>
             <th scope="col">Expected total</th>
             <th scope="col">Worst case</th>
+            <th scope="col" className="chart">
+              <i className="swatch plan" /> spend <i className="swatch late" /> penalties{" "}
+              <i className="whisker" /> worst
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -54,10 +75,20 @@ export function Options({ data, me, shown, onShow, onChanged }: Props) {
                   {o.strategy === proposed && <em>proposed</em>}
                 </label>
               </th>
-              <td>{money(o.spend)}</td>
-              <td>{o.likely.late_orders}</td>
-              <td>{money(o.expected_total)}</td>
-              <td>{money(o.worst_total)}</td>
+              <td data-label="Spend now">{money(o.spend)}</td>
+              <td data-label="Late orders">
+                {o.likely.late_orders}
+                {o.made_later && o.made_later.length > 0 && (
+                  <small title={`Later than if nobody acts: ${o.made_later.join(", ")}`}>
+                    {count(o.made_later.length, "order")} later than without it
+                  </small>
+                )}
+              </td>
+              <td data-label="Expected total">{money(o.expected_total)}</td>
+              <td data-label="Worst case">{money(o.worst_total)}</td>
+              <td className="chart" aria-hidden="true">
+                <Range option={o} most={most} />
+              </td>
             </tr>
           ))}
         </tbody>
@@ -99,10 +130,26 @@ export function Options({ data, me, shown, onShow, onChanged }: Props) {
   );
 }
 
+/** Spend and expected penalties end to end, and how much worse it can get. For the eye only: the
+ *  numbers are in the row. */
+function Range({ option, most }: { option: Option; most: number }) {
+  const at = (amount: number) => `${(amount / most) * 100}%`;
+  const spend = Number(option.spend.amount);
+  const expected = Number(option.expected_total.amount);
+  const worst = Number(option.worst_total.amount);
+  return (
+    <span className="range">
+      <i className="plan" style={{ width: at(spend) }} />
+      <i className="late" style={{ left: at(spend), width: at(Math.max(expected - spend, 0)) }} />
+      <i className="whisker" style={{ left: at(expected), width: at(Math.max(worst - expected, 0)) }} />
+    </span>
+  );
+}
+
 function LimitsForm(props: { data: Case; busy: boolean; onPlan: (limits: unknown) => void }) {
   const { options, situation, impact } = props.data.analysis;
   const limits = options!.limits;
-  const currency = props.data.penalty?.currency ?? "";
+  const currency = props.data.if_nothing?.currency ?? "";
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -141,8 +188,8 @@ function LimitsForm(props: { data: Case; busy: boolean; onPlan: (limits: unknown
           ))}
         </fieldset>
       )}
-      <fieldset>
-        <legend>Must not be late</legend>
+      <fieldset className="long">
+        <legend>Must not become later than if nobody acts</legend>
         {impact?.orders.map((o) => (
           <label key={o.id}>
             <input

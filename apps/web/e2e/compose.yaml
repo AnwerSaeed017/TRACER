@@ -1,0 +1,11 @@
+# Added to the installation for the browser tests: a real identity provider with two people.
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    command: start-dev --import-realm --hostname http://keycloak:8080
+    ports: ["127.0.0.1:8080:8080"] # the tests' browser knows it as "keycloak" too
+    volumes: ["./apps/web/e2e/.realm.json:/opt/keycloak/data/import/realm.json:ro"]
+    healthcheck:
+      test: [CMD, bash, -c, 'exec 3<>/dev/tcp/127.0.0.1/8080; printf "GET /realms/acme HTTP/1.1\r\nHost: keycloak\r\nConnection: close\r\n\r\n" >&3; read -r line <&3; [[ $$line == *200* ]]']
+      interval: 5s
+      retries: 30

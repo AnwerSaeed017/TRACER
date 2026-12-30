@@ -6,10 +6,18 @@ Three kinds of read, kept apart so a lookup never loads more than it needs:
 - *aggregates*: whole nodes, loaded in one batch once the ids are known.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from types import TracebackType
 from typing import Protocol, Self
 
+from tracer.modules.knowledge.domain.assertions import (
+    Assertion,
+    AssertionId,
+    AssertionStatus,
+    Evidence,
+)
 from tracer.modules.knowledge.domain.identity import ExternalIdentifier, GraphNodeId
 from tracer.modules.knowledge.domain.nodes import GraphNode
 from tracer.modules.knowledge.domain.resolved import ResolvedOntology
@@ -54,10 +62,35 @@ class GraphNodeRepository(Protocol):
         """The node each known identifier names. Unknown identifiers are absent."""
         ...
 
+    async def nodes_for_key(
+        self, tenant_id: TenantId, external_key: str, type_keys: Collection[str]
+    ) -> list[tuple[str, GraphNodeId]]:
+        """Nodes any source system calls by this key, as (source system, node) pairs."""
+        ...
+
     async def nodes_for_alias(
         self, tenant_id: TenantId, normalized: str, *, after: GraphNodeId | None, limit: int
     ) -> list[GraphNodeId]:
         """Nodes carrying this alias, ordered by id, starting after ``after`` (keyset)."""
+        ...
+
+    async def similar_names(
+        self, tenant_id: TenantId, normalized: str, type_keys: Collection[str], *, limit: int
+    ) -> list[tuple[GraphNodeId, float]]:
+        """Nodes whose alias resembles this text, most similar first, with the similarity."""
+        ...
+
+    async def merged_into(
+        self, tenant_id: TenantId, node_ids: Collection[GraphNodeId]
+    ) -> dict[GraphNodeId, GraphNodeId]:
+        """Every node these canonical nodes stand for (themselves included), in one query,
+        mapped to the canonical one."""
+        ...
+
+    async def search(
+        self, tenant_id: TenantId, type_key: str | None, *, after: GraphNodeId | None, limit: int
+    ) -> list[GraphNodeId]:
+        """Canonical nodes, optionally of one type, ordered by id (keyset pages)."""
         ...
 
     async def add(self, node: GraphNode) -> None:
@@ -69,9 +102,76 @@ class GraphNodeRepository(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class EdgeFilter:
+    """Which assertions a read sees: true in the world at ``valid_at``, as believed at
+    ``known_at`` (None: as believed now), with one of these statuses."""
+
+    valid_at: datetime
+    known_at: datetime | None
+    statuses: frozenset[AssertionStatus]
+
+
+class AssertionRepository(Protocol):
+    async def get(self, tenant_id: TenantId, assertion_id: AssertionId) -> Assertion | None:
+        """Locks the row: every caller goes on to close it."""
+        ...
+
+    async def current(
+        self,
+        tenant_id: TenantId,
+        relation_key: str,
+        sources: Collection[GraphNodeId],
+        targets: Collection[GraphNodeId],
+    ) -> list[Assertion]:
+        """The current, not retracted versions of one fact, locked until commit."""
+        ...
+
+    async def replace(
+        self,
+        close: Sequence[Assertion],
+        add: Sequence[tuple[Assertion, Sequence[Evidence]]],
+        *,
+        at: datetime,
+    ) -> None:
+        """End belief in ``close`` and store ``add``; each added version also inherits the
+        evidence of the one it supersedes. Raises ConcurrencyConflictError when another writer
+        changed the same fact first (the database's exclusion constraint decides)."""
+        ...
+
+    async def add_evidence(
+        self, assertion: Assertion, evidence: Sequence[Evidence], *, at: datetime
+    ) -> None: ...
+
+    async def evidence_for(
+        self, tenant_id: TenantId, assertion_ids: Collection[AssertionId]
+    ) -> dict[AssertionId, tuple[Evidence, ...]]: ...
+
+    async def touching(
+        self,
+        tenant_id: TenantId,
+        node_ids: Collection[GraphNodeId],
+        outgoing: Collection[str] | None,
+        incoming: Collection[str] | None,
+        seen: EdgeFilter,
+        *,
+        limit: int,
+    ) -> list[Assertion]:
+        """Edges leaving (relation in ``outgoing``) or entering (in ``incoming``) these nodes;
+        None means every relation. Runs under a statement timeout."""
+        ...
+
+    async def history(self, assertion: Assertion, *, limit: int) -> list[Assertion]:
+        """Every recorded version of the same fact, newest belief first."""
+        ...
+
+
 class GraphUnitOfWork(Protocol):
     @property
     def nodes(self) -> GraphNodeRepository: ...
+
+    @property
+    def assertions(self) -> AssertionRepository: ...
 
     async def __aenter__(self) -> Self: ...
 

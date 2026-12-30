@@ -37,7 +37,7 @@ from tracer.modules.knowledge.domain.identity import (
     IdentifierTakenError,
     MergeRecord,
 )
-from tracer.modules.knowledge.domain.nodes import GraphNode, NodeStatus
+from tracer.modules.knowledge.domain.nodes import MAX_MERGE_DEPTH, GraphNode, NodeStatus
 from tracer.modules.knowledge.domain.ontology import OntologyPackageId
 from tracer.platform.messaging.outbox import OutboxWriter
 from tracer.shared.aggregate import AggregateRoot
@@ -148,6 +148,21 @@ class SqlAlchemyGraphNodeRepository:
         )
         return {ExternalIdentifier(s, k): GraphNodeId(n) for s, k, n in rows}
 
+    async def nodes_for_key(
+        self, tenant_id: TenantId, external_key: str, type_keys: Collection[str]
+    ) -> list[tuple[str, GraphNodeId]]:
+        record = GraphNodeIdentifierRecord
+        rows = await self._session.execute(
+            select(record.source_system, record.node_id)
+            .where(
+                record.tenant_id == tenant_id.value,
+                record.external_key == external_key,
+                record.type_key.in_(type_keys),
+            )
+            .order_by(record.source_system, record.node_id)
+        )
+        return [(system, GraphNodeId(node_id)) for system, node_id in rows]
+
     async def nodes_for_alias(
         self, tenant_id: TenantId, normalized: str, *, after: GraphNodeId | None, limit: int
     ) -> list[GraphNodeId]:
@@ -162,6 +177,62 @@ class SqlAlchemyGraphNodeRepository:
             .order_by(GraphNodeAliasRecord.node_id)
             .limit(limit)
         )
+        return [GraphNodeId(node_id) for node_id in rows]
+
+    async def similar_names(
+        self, tenant_id: TenantId, normalized: str, type_keys: Collection[str], *, limit: int
+    ) -> list[tuple[GraphNodeId, float]]:
+        score = func.similarity(GraphNodeAliasRecord.normalized, normalized)
+        rows = await self._session.execute(
+            select(GraphNodeAliasRecord.node_id, func.max(score).label("score"))
+            .join(GraphNodeRecord, GraphNodeRecord.id == GraphNodeAliasRecord.node_id)
+            .where(
+                GraphNodeAliasRecord.tenant_id == tenant_id.value,
+                GraphNodeAliasRecord.normalized.op("%")(normalized),  # uses the trigram index
+                GraphNodeRecord.type_key.in_(type_keys),
+            )
+            .group_by(GraphNodeAliasRecord.node_id)
+            .order_by(func.max(score).desc(), GraphNodeAliasRecord.node_id)
+            .limit(limit)
+        )
+        return [(GraphNodeId(node_id), float(value)) for node_id, value in rows]
+
+    async def merged_into(
+        self, tenant_id: TenantId, node_ids: Collection[GraphNodeId]
+    ) -> dict[GraphNodeId, GraphNodeId]:
+        if not node_ids:
+            return {}
+        roots = (
+            select(GraphNodeRecord.id, GraphNodeRecord.id.label("root"), literal(0).label("depth"))
+            .where(
+                GraphNodeRecord.tenant_id == tenant_id.value,
+                GraphNodeRecord.id.in_([i.value for i in node_ids]),
+            )
+            .cte("members", recursive=True)
+        )
+        child = aliased(GraphNodeRecord)
+        members = roots.union_all(
+            select(child.id, roots.c.root, (roots.c.depth + 1).label("depth")).where(
+                child.tenant_id == tenant_id.value,
+                child.merged_into == roots.c.id,
+                roots.c.depth < MAX_MERGE_DEPTH,
+            )
+        )
+        rows = await self._session.execute(select(members.c.id, members.c.root))
+        return {GraphNodeId(node_id): GraphNodeId(root) for node_id, root in rows}
+
+    async def search(
+        self, tenant_id: TenantId, type_key: str | None, *, after: GraphNodeId | None, limit: int
+    ) -> list[GraphNodeId]:
+        statement = select(GraphNodeRecord.id).where(
+            GraphNodeRecord.tenant_id == tenant_id.value,
+            GraphNodeRecord.status == NodeStatus.ACTIVE.value,
+        )
+        if type_key is not None:
+            statement = statement.where(GraphNodeRecord.type_key == type_key)
+        if after is not None:
+            statement = statement.where(GraphNodeRecord.id > after.value)
+        rows = await self._session.scalars(statement.order_by(GraphNodeRecord.id).limit(limit))
         return [GraphNodeId(node_id) for node_id in rows]
 
     # ----------------------------------------------------------------- writes

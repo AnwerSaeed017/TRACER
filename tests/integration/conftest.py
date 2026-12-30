@@ -3,6 +3,9 @@
 They are skipped when TEST_DATABASE_URL is not set, and they refuse to run against any
 database whose name does not end in ``_test``: these tests drop the whole schema, and a
 typo in an environment variable must never be able to do that to real data.
+
+``pytest -n 4`` runs them in parallel: every xdist worker gets its own database
+(``tracer_gw0_test`` ...), created on first use, so workers never see each other's rows.
 """
 
 import asyncio
@@ -14,11 +17,17 @@ from alembic.config import Config
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import make_url, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
-from tests.support import ALEMBIC_INI, make_settings
+from tests.support import ALEMBIC_INI, MIGRATIONS_DIR, make_settings
 from tracer.platform.configuration.settings import ENV_FILE
 from tracer.platform.database.engine import create_engine, create_session_factory
+from tracer.platform.database.migrations import current_revision, head_revision
 
 REQUIRED_SUFFIX = "_test"
 
@@ -30,8 +39,21 @@ class _TestEnvironment(BaseSettings):
     test_database_url: SecretStr | None = None
 
 
+async def _ensure_database(base_url: str, name: str) -> None:
+    engine = create_async_engine(base_url, isolation_level="AUTOCOMMIT")
+    try:
+        async with engine.connect() as connection:
+            known = await connection.scalar(
+                text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": name}
+            )
+            if known is None:
+                await connection.execute(text(f'CREATE DATABASE "{name}"'))
+    finally:
+        await engine.dispose()
+
+
 @pytest.fixture(scope="session")
-def test_database_url() -> str:
+def test_database_url(worker_id: str) -> str:
     url = _TestEnvironment().test_database_url
     if url is None:
         pytest.skip("TEST_DATABASE_URL is not set")
@@ -39,7 +61,11 @@ def test_database_url() -> str:
     database = make_url(value).database or ""
     if not database.endswith(REQUIRED_SUFFIX):
         pytest.fail(f"refusing to run: test database name must end in {REQUIRED_SUFFIX!r}")
-    return value
+    if worker_id == "master":  # not running in parallel
+        return value
+    own = f"{database.removesuffix(REQUIRED_SUFFIX)}_{worker_id}{REQUIRED_SUFFIX}"
+    asyncio.run(_ensure_database(value, own))
+    return make_url(value).set(database=own).render_as_string(hide_password=False)
 
 
 @pytest.fixture
@@ -66,14 +92,16 @@ async def migrate(config: Config, revision: str) -> None:
 
 
 @pytest.fixture
-async def migrated(alembic_config: Config) -> None:
-    await migrate(alembic_config, "head")
+async def migrated(alembic_config: Config, engine: AsyncEngine) -> None:
+    if await current_revision(engine) != head_revision(MIGRATIONS_DIR):
+        await migrate(alembic_config, "head")
 
 
 # Every table the application writes. Each test that uses `sessions` starts from empty tables.
 APPLICATION_TABLES = (
     "outbox_events, processed_events, disruption_cases, inbox_messages, source_documents, "
-    "graph_node_merges, graph_node_aliases, graph_node_identifiers, graph_nodes, "
+    "graph_edge_evidence, graph_edges, graph_node_merges, graph_node_aliases, "
+    "graph_node_identifiers, graph_nodes, "
     "ontology_relation_types, ontology_entity_types, ontology_packages"
 )
 # TRUNCATE is deliberately not blocked by the ontology immutability triggers (row-level

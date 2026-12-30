@@ -47,7 +47,7 @@ class TestCoreOntology:
     def test_subtypes_inherit_parent_attributes(self) -> None:
         warehouse = CORE_ONLY.entity_type("WAREHOUSE")
         assert warehouse.ancestors == ("FACILITY",)
-        assert set(warehouse.attributes) == {"country", "city", "storage_condition"}
+        assert set(warehouse.attributes) >= {"country", "city", "storage_condition"}
 
     def test_abstract_types_cannot_have_instances(self) -> None:
         assert CORE_ONLY.validate_properties("FACILITY", {}) == [

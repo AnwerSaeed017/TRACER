@@ -1,4 +1,5 @@
-"""Graph identity tables: canonical nodes, their external identifiers, aliases and merge history.
+"""Graph tables: canonical nodes with their identifiers, aliases and merges, and the
+bi-temporal assertions (edges) between them with their evidence.
 
 Every link table references its node through ``(tenant_id, node_id)``, a composite foreign key
 to ``graph_nodes (tenant_id, id)``: the database itself refuses an identifier, alias or merge
@@ -6,6 +7,7 @@ that would connect two tenants.
 """
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -16,15 +18,22 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
+    func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, ExcludeConstraint
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from tracer.modules.knowledge.domain.assertions import AssertionStatus, Stance
 from tracer.platform.database.base import Base
+
+_STATUSES = ", ".join(repr(s.value) for s in AssertionStatus)
+_STANCES = ", ".join(repr(s.value) for s in Stance)
 
 
 class GraphNodeRecord(Base):
@@ -91,6 +100,13 @@ class GraphNodeAliasRecord(Base):
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id", "node_id"], ["graph_nodes.tenant_id", "graph_nodes.id"]),
         Index("ix_graph_node_aliases_lookup", "tenant_id", "normalized"),
+        # Fuzzy candidates ("Acme Componnents"): similarity needs a trigram index.
+        Index(
+            "ix_graph_node_aliases_trgm",
+            "normalized",
+            postgresql_using="gin",
+            postgresql_ops={"normalized": "gin_trgm_ops"},
+        ),
     )
 
 
@@ -124,4 +140,95 @@ class GraphNodeMergeRecord(Base):
             name="reversal_complete",
         ),
         Index("ix_graph_node_merges_survivor", "survivor_id"),
+    )
+
+
+class GraphEdgeRecord(Base):
+    """One version of one assertion. Only ``recorded_to`` is ever updated, once: from NULL."""
+
+    __tablename__ = "graph_edges"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[UUID]
+    relation_key: Mapped[str] = mapped_column(String(80))
+    source_node_id: Mapped[UUID]
+    target_node_id: Mapped[UUID]
+    properties: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recorded_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    recorded_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16))
+    confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
+    validated_under: Mapped[UUID] = mapped_column(ForeignKey("ontology_packages.id"))
+    supersedes: Mapped[UUID | None] = mapped_column(ForeignKey("graph_edges.id"))
+    reason: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "source_node_id"], ["graph_nodes.tenant_id", "graph_nodes.id"]
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "target_node_id"], ["graph_nodes.tenant_id", "graph_nodes.id"]
+        ),
+        CheckConstraint(f"status IN ({_STATUSES})", name="status_valid"),
+        CheckConstraint(
+            "valid_from IS NULL OR valid_to IS NULL OR valid_to > valid_from", name="valid_order"
+        ),
+        CheckConstraint(
+            "recorded_to IS NULL OR recorded_to >= recorded_from", name="recorded_order"
+        ),
+        CheckConstraint("confidence BETWEEN 0 AND 1", name="confidence_range"),
+        # At most one current belief about a fact at any moment of valid time, whatever the
+        # application does: two concurrent writers cannot both win.
+        ExcludeConstraint(
+            ("tenant_id", "="),
+            ("source_node_id", "="),
+            ("relation_key", "="),
+            ("target_node_id", "="),
+            (func.tstzrange(text("valid_from"), text("valid_to")), "&&"),
+            name="ex_graph_edges_one_current_belief",
+            using="gist",
+            where=text("recorded_to IS NULL AND status <> 'retracted'"),
+        ),
+        # Traversal in both directions over what is believed now.
+        Index(
+            "ix_graph_edges_out",
+            "tenant_id",
+            "source_node_id",
+            "relation_key",
+            postgresql_where="recorded_to IS NULL",
+        ),
+        Index(
+            "ix_graph_edges_in",
+            "tenant_id",
+            "target_node_id",
+            "relation_key",
+            postgresql_where="recorded_to IS NULL",
+        ),
+        # The same for "what did we believe then?" queries, which also read closed versions.
+        Index("ix_graph_edges_source_history", "source_node_id", "recorded_from"),
+        Index("ix_graph_edges_target_history", "target_node_id", "recorded_from"),
+        Index("ix_graph_edges_validated_under", "validated_under"),
+        Index("ix_graph_edges_supersedes", "supersedes"),
+    )
+
+
+class GraphEdgeEvidenceRecord(Base):
+    """Why an assertion is believed, or doubted. ``source_id`` is a source document's id."""
+
+    __tablename__ = "graph_edge_evidence"
+
+    edge_id: Mapped[UUID] = mapped_column(primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(primary_key=True)
+    stance: Mapped[str] = mapped_column(String(16), primary_key=True)
+    tenant_id: Mapped[UUID]
+    excerpt: Mapped[str | None] = mapped_column(Text)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "edge_id"], ["graph_edges.tenant_id", "graph_edges.id"]),
+        CheckConstraint(f"stance IN ({_STANCES})", name="stance_valid"),
+        Index("ix_graph_edge_evidence_source", "tenant_id", "source_id"),
     )

@@ -1,4 +1,4 @@
-"""TRACER core ontology, version 1: the vocabulary every tenant shares.
+"""TRACER core ontology: the vocabulary every tenant shares.
 
 Ontology as code: reviewed like code, published by ``tracer ontology publish-core`` (a no-op
 when unchanged). A change here becomes the next core version and must pass the compatibility
@@ -15,9 +15,14 @@ Shape of the supply chain it describes:
        |--PASSES_THROUGH--> PORT              INVENTORY_LOT --LOT_OF--> PRODUCT
        '--DESTINED_FOR---> FACILITY           INVENTORY_LOT --STORED_AT--> WAREHOUSE
     FACILITY (abstract: WAREHOUSE | FACTORY) --PART_OF--> FACILITY   (business hierarchy)
+    DISRUPTION --AFFECTS--> SUPPLIER | SHIPMENT | PRODUCT | PORT | CARRIER | FACILITY
 
 ``ALLOCATION`` is a reified n-ary fact (order + lot + quantity) instead of a hyperedge.
 ``FACILITY`` is abstract: only its subtypes have instances.
+
+Version 2 (compatible: additions only) adds ``DISRUPTION`` / ``AFFECTS`` and the optional
+attributes planning needs: what lateness costs, what an expedite or a transfer costs and saves,
+and what a supplier can still deliver.
 """
 
 from decimal import Decimal
@@ -79,6 +84,8 @@ _TYPES: Final = (
                 AttributeType.ENUM,
                 values=("ambient", "chilled", "frozen", "hazardous"),
             ),
+            _a("transfer_cost_per_unit", AttributeType.MONEY, minimum=_ZERO),
+            _a("transfer_days", AttributeType.INTEGER, minimum=_ZERO),
         ),
     ),
     EntityTypeDefinition(
@@ -96,6 +103,9 @@ _TYPES: Final = (
                 values=("planned", "in_transit", "delayed", "delivered", "cancelled"),
             ),
             _a("expected_arrival", AttributeType.DATETIME),
+            _a("planned_arrival", AttributeType.DATETIME, description="before any disruption"),
+            _a("expedite_cost", AttributeType.MONEY, minimum=_ZERO),
+            _a("expedite_days_saved", AttributeType.INTEGER, minimum=_ZERO),
         ),
     ),
     EntityTypeDefinition(
@@ -105,6 +115,7 @@ _TYPES: Final = (
         attributes=(
             _a("status", AttributeType.ENUM, values=("open", "allocated", "shipped", "cancelled")),
             _a("promised_date", AttributeType.DATETIME),
+            _a("late_penalty_per_day", AttributeType.MONEY, minimum=_ZERO),
         ),
     ),
     EntityTypeDefinition(
@@ -115,6 +126,12 @@ _TYPES: Final = (
         "Allocation",
         "Inventory reserved for an order (a reified relationship: order + lot + quantity).",
         attributes=(_a("status", AttributeType.ENUM, values=("reserved", "picked", "released")),),
+    ),
+    EntityTypeDefinition(
+        "DISRUPTION",
+        "Disruption",
+        "An operational incident (one disruption case).",
+        attributes=(_a("kind", AttributeType.STRING, max_length=40),),
     ),
 )
 
@@ -137,6 +154,12 @@ _RELATIONS: Final = (
         attributes=(
             _a("lead_time_days", AttributeType.INTEGER, minimum=_ZERO),
             _a("unit_price", AttributeType.MONEY),
+            _a(
+                "available_quantity",
+                AttributeType.QUANTITY,
+                dimension=Dimension.COUNT,
+                minimum=_ZERO,
+            ),
         ),
     ),
     RelationTypeDefinition("SENT_BY", "sent by", frozenset({"SHIPMENT"}), frozenset({"SUPPLIER"})),
@@ -188,6 +211,13 @@ _RELATIONS: Final = (
         frozenset({"FACILITY"}),
         frozenset({"FACILITY"}),
         description="Business hierarchy between sites (instance level, not type inheritance).",
+    ),
+    RelationTypeDefinition(
+        "AFFECTS",
+        "affects",
+        frozenset({"DISRUPTION"}),
+        frozenset({"SUPPLIER", "SHIPMENT", "PRODUCT", "PORT", "CARRIER", "FACILITY"}),
+        description="Reported by a source; a dependency path is not a cause (see abduction).",
     ),
 )
 

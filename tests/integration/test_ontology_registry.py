@@ -73,7 +73,9 @@ async def test_an_incompatible_change_is_refused_and_nothing_is_stored(
     without_carrier = replace(
         CORE_ONTOLOGY,
         entity_types=tuple(t for t in CORE_ONTOLOGY.entity_types if t.key != "CARRIER"),
-        relation_types=tuple(r for r in CORE_ONTOLOGY.relation_types if r.key != "TRANSPORTED_BY"),
+        relation_types=tuple(
+            r for r in CORE_ONTOLOGY.relation_types if r.key not in ("TRANSPORTED_BY", "AFFECTS")
+        ),
     )
     with pytest.raises(
         OntologyError, match=r"not compatible with tracer\.core v1: entity type CARRIER was removed"

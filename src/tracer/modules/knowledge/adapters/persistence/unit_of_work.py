@@ -1,5 +1,8 @@
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from tracer.modules.knowledge.adapters.persistence.assertion_repository import (
+    SqlAlchemyAssertionRepository,
+)
 from tracer.modules.knowledge.adapters.persistence.graph_repository import (
     SqlAlchemyGraphNodeRepository,
 )
@@ -34,3 +37,7 @@ class SqlAlchemyGraphUnitOfWork(SqlAlchemyUnitOfWork):
         return SqlAlchemyGraphNodeRepository(
             self.session, OutboxWriter(self.session, self._clock, self._context), self.track
         )
+
+    @property
+    def assertions(self) -> SqlAlchemyAssertionRepository:
+        return SqlAlchemyAssertionRepository(self.session)

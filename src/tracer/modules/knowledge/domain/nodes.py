@@ -64,7 +64,7 @@ class NodeStatus(StrEnum):
     MERGED = "merged"
 
 
-def _frozen_properties(properties: Mapping[str, object]) -> Mapping[str, Any]:
+def frozen_properties(properties: Mapping[str, object]) -> Mapping[str, Any]:
     """A private, read-only copy of plain JSON values (the caller cannot change it later)."""
     if not isinstance(properties, Mapping):
         raise InvalidValueError("properties must be an object")
@@ -126,7 +126,7 @@ class GraphNode(AggregateRoot):
         self._display_name = require_text(
             display_name, "display_name", max_length=MAX_DISPLAY_NAME_LENGTH
         )
-        self._properties = _frozen_properties(properties)
+        self._properties = frozen_properties(properties)
         self._validated_under = validated_under
         self._status = NodeStatus(status)
         self._merged_into = merged_into
@@ -167,7 +167,7 @@ class GraphNode(AggregateRoot):
         problems = ontology.creation_problems(type_key)
         if problems:
             raise OntologyError(problems)
-        frozen = _frozen_properties(properties)
+        frozen = frozen_properties(properties)
         _validated(ontology, tenant_id, type_key, frozen)
         identifiers, aliases = frozenset(identifiers), frozenset(aliases)
         _within_limits(identifiers, aliases)
@@ -262,7 +262,7 @@ class GraphNode(AggregateRoot):
         display_name: str | None = None,
     ) -> None:
         ensure_status(_NAME, self._status, "change", {NodeStatus.ACTIVE})
-        frozen = _frozen_properties(properties)
+        frozen = frozen_properties(properties)
         name = (
             self._display_name
             if display_name is None

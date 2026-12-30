@@ -30,7 +30,10 @@ from tracer.modules.knowledge.adapters.persistence.unit_of_work import (
     SqlAlchemyGraphUnitOfWork,
     SqlAlchemyOntologyUnitOfWork,
 )
+from tracer.modules.knowledge.application.assertion_ledger import AssertionLedger
 from tracer.modules.knowledge.application.entity_registry import EntityRegistry
+from tracer.modules.knowledge.application.entity_resolver import EntityResolver
+from tracer.modules.knowledge.application.graph_explorer import GraphExplorer
 from tracer.modules.knowledge.application.ontology_registry import OntologyRegistry
 from tracer.modules.supply_chain.adapters.messaging.report_consumer import (
     DisruptionReportConsumer,
@@ -63,6 +66,9 @@ class Container:
     outbox_dispatcher: OutboxDispatcher
     ontology_registry: OntologyRegistry
     entity_registry: EntityRegistry
+    entity_resolver: EntityResolver
+    assertion_ledger: AssertionLedger
+    graph_explorer: GraphExplorer
 
     async def aclose(self) -> None:
         """Release pooled connections. Called once when the process shuts down."""
@@ -100,6 +106,9 @@ def build_container(
     def supply_chain_unit_of_work(context: MessageContext) -> SqlAlchemySupplyChainUnitOfWork:
         return SqlAlchemySupplyChainUnitOfWork(session_factory, clock, context)
 
+    def graph_unit_of_work() -> SqlAlchemyGraphUnitOfWork:
+        return SqlAlchemyGraphUnitOfWork(session_factory, clock)
+
     disruption_intake = DisruptionReportIntake(ingestion_unit_of_work, clock)
     ontology_registry = OntologyRegistry(
         lambda: SqlAlchemyOntologyUnitOfWork(session_factory), clock
@@ -135,7 +144,8 @@ def build_container(
         ),
         ontology_registry=ontology_registry,
         # Graph writes validate against the tenant's current ontology, read through the registry.
-        entity_registry=EntityRegistry(
-            lambda: SqlAlchemyGraphUnitOfWork(session_factory, clock), ontology_registry, clock
-        ),
+        entity_registry=EntityRegistry(graph_unit_of_work, ontology_registry, clock),
+        entity_resolver=EntityResolver(graph_unit_of_work, ontology_registry),
+        assertion_ledger=AssertionLedger(graph_unit_of_work, ontology_registry, clock),
+        graph_explorer=GraphExplorer(graph_unit_of_work, clock),
     )

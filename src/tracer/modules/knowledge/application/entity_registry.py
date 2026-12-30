@@ -29,6 +29,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
+from tracer.modules.knowledge.application.canonical import canonical_ids
 from tracer.modules.knowledge.application.graph_ports import GraphUnitOfWork, TenantOntologies
 from tracer.modules.knowledge.domain.identity import (
     Alias,
@@ -225,7 +226,7 @@ class EntityRegistry:
     async def canonical(self, tenant_id: TenantId, node_id: GraphNodeId) -> GraphNode:
         """The node that currently stands for ``node_id``: itself, or the end of its merges."""
         async with self._unit_of_work() as uow:
-            canonical_id = (await self._canonical_ids(uow, tenant_id, {node_id}))[node_id]
+            canonical_id = (await canonical_ids(uow.nodes, tenant_id, {node_id}))[node_id]
             return await self._require(uow, tenant_id, canonical_id)
 
     async def find_by_identifier(
@@ -236,7 +237,7 @@ class EntityRegistry:
             node_id = found.get(identifier)
             if node_id is None:
                 return None
-            canonical_id = (await self._canonical_ids(uow, tenant_id, {node_id}))[node_id]
+            canonical_id = (await canonical_ids(uow.nodes, tenant_id, {node_id}))[node_id]
             return await self._require(uow, tenant_id, canonical_id)
 
     async def find_by_alias(
@@ -261,11 +262,11 @@ class EntityRegistry:
             )
             has_more = len(matched) > limit
             matched = matched[:limit]
-            canonical_ids = await self._canonical_ids(uow, tenant_id, set(matched))
-            nodes = await uow.nodes.get_many(tenant_id, set(canonical_ids.values()))
+            canonical_of = await canonical_ids(uow.nodes, tenant_id, set(matched))
+            nodes = await uow.nodes.get_many(tenant_id, set(canonical_of.values()))
         grouped: dict[GraphNodeId, set[GraphNodeId]] = {}
         for node_id in matched:  # keeps the deterministic (id) order of first appearance
-            grouped.setdefault(canonical_ids[node_id], set()).add(node_id)
+            grouped.setdefault(canonical_of[node_id], set()).add(node_id)
         return AliasLookup(
             tuple(AliasCandidate(nodes[c], frozenset(ids)) for c, ids in grouped.items()),
             has_more=has_more,
@@ -301,10 +302,10 @@ class EntityRegistry:
                 await uow.nodes.add(node)
                 await uow.commit()
                 return RegisterResult(node, created=True)
-            canonical_ids = await self._canonical_ids(uow, tenant_id, set(known.values()))
-            if len(set(canonical_ids.values())) > 1:
+            canonical_of = await canonical_ids(uow.nodes, tenant_id, set(known.values()))
+            if len(set(canonical_of.values())) > 1:
                 raise IdentifierTakenError(type_key, known)
-            existing = await self._require(uow, tenant_id, next(iter(canonical_ids.values())))
+            existing = await self._require(uow, tenant_id, next(iter(canonical_of.values())))
             # Keys known through a node merged into this one stay where they are.
             missing = identifiers - known.keys()
             for identifier in sorted(missing, key=str):
@@ -312,41 +313,6 @@ class EntityRegistry:
             await uow.nodes.update(existing)  # a no-op when nothing was missing
             await uow.commit()
             return RegisterResult(existing, created=False, assigned_identifiers=missing)
-
-    async def _canonical_ids(
-        self, uow: GraphUnitOfWork, tenant_id: TenantId, node_ids: set[GraphNodeId]
-    ) -> dict[GraphNodeId, GraphNodeId]:
-        """Each id's canonical id. One pointer query per merge level for all ids together, so
-        the cost depends on chain depth, not on how many ids are resolved."""
-        position = {node_id: node_id for node_id in node_ids}
-        visited = {node_id: {node_id} for node_id in node_ids}
-        pending = set(node_ids)
-        for _ in range(MAX_MERGE_DEPTH + 1):
-            if not pending:
-                return position
-            pointers = await uow.nodes.merge_targets(tenant_id, {position[i] for i in pending})
-            moved = set()
-            for start in pending:
-                current = position[start]
-                if current not in pointers:
-                    raise NotFoundError(f"graph node {current} does not exist")
-                target = pointers[current]
-                if target is None:
-                    continue
-                if target in visited[start]:
-                    raise BusinessRuleError(
-                        f"the merge chain from node {start} is cyclic; it needs repair by hand"
-                    )
-                visited[start].add(target)
-                position[start] = target
-                moved.add(start)
-            pending = moved
-        if not pending:  # the last hop allowed reached a canonical node
-            return position
-        raise BusinessRuleError(
-            f"the merge chain from node {next(iter(pending))} is longer than {MAX_MERGE_DEPTH}; "
-            "it needs repair by hand"
-        )
 
     @staticmethod
     async def _require(

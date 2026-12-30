@@ -225,6 +225,11 @@ mark { background: var(--land); color: inherit; padding: 1px 2px; }
 @media (max-width: 760px) {
   .cases, .network { grid-template-columns: minmax(0, 1fr); }
   .cases > aside:first-child, .decision, .cases > .sheet, .cases > .empty { grid-column: 1; grid-row: auto; }
+  .cases > .sheet { order: 1; } /* on a phone the decision comes before its reasons */
+  .top { padding-block: 8px; row-gap: 4px; }
+  .top .who { flex: 1; }
+  .top nav { order: 1; flex: 1 0 100%; flex-wrap: nowrap; white-space: nowrap; }
+  .top nav a { padding-inline: 8px; }
   .cases > .queue, .cases > aside:first-child .queue { max-height: 220px; overflow-y: auto; }
   .queue a[aria-current] { margin-right: 0; border-radius: 3px; }
   .sheet { padding: 22px 16px 36px; }

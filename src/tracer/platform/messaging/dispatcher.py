@@ -32,7 +32,7 @@ from enum import StrEnum
 from typing import Any, Final, Protocol, cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import CursorResult, and_, exists, or_, select, update
+from sqlalchemy import CursorResult, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -253,6 +253,17 @@ class OutboxDispatcher:
         return outcome
 
     # ---------------------------------------------------------------- operations
+
+    async def backlog(self, tenant_id: UUID) -> dict[str, int]:
+        """Events per status that are not delivered yet, or never will be without help."""
+        row = OutboxEventRecord
+        async with self._session_factory() as session:
+            rows = await session.execute(
+                select(row.status, func.count())
+                .where(row.tenant_id == tenant_id, row.status != OutboxStatus.PUBLISHED.value)
+                .group_by(row.status)
+            )
+            return {status: count for status, count in rows}
 
     async def replay_dead(self, event_id: UUID, *, actor: str, reason: str) -> bool:
         """Give a dead event a fresh start after its cause was fixed. False if it is not dead.

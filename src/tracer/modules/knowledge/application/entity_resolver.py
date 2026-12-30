@@ -35,7 +35,7 @@ class Certainty(StrEnum):
 @dataclass(frozen=True, slots=True)
 class Mention:
     text: str
-    type_key: str  # subtypes match too: "FACILITY" finds a warehouse
+    type_key: str | None  # subtypes match too: "FACILITY" finds a warehouse; None: any type
     source_system: str | None = None
 
 
@@ -60,7 +60,8 @@ class EntityResolver:
 
     async def resolve(self, tenant_id: TenantId, mention: Mention) -> Resolution:
         ontology = await self._ontologies.resolve_for_tenant(tenant_id)
-        types = {k for k in ontology.entity_type_keys if ontology.is_a(k, mention.type_key)}
+        wanted = mention.type_key
+        types = {k for k in ontology.entity_type_keys if wanted is None or ontology.is_a(k, wanted)}
         async with self._unit_of_work() as uow:
             keyed = await uow.nodes.nodes_for_key(tenant_id, mention.text, types)
             own = [i for system, i in keyed if system == mention.source_system]

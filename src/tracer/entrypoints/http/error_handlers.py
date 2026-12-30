@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
 from tracer.entrypoints.http.problems import problem_response
+from tracer.modules.governance.domain.access import PermissionDeniedError
 from tracer.shared.errors import (
     AuthenticationError,
     BusinessRuleError,
@@ -29,6 +30,7 @@ logger = logging.getLogger("tracer.http")
 
 _STATUS_BY_ERROR: tuple[tuple[type[DomainError], HTTPStatus], ...] = (
     (AuthenticationError, HTTPStatus.UNAUTHORIZED),
+    (PermissionDeniedError, HTTPStatus.FORBIDDEN),
     (NotFoundError, HTTPStatus.NOT_FOUND),
     (InvalidValueError, HTTPStatus.UNPROCESSABLE_ENTITY),
     (ConcurrencyConflictError, HTTPStatus.CONFLICT),
@@ -76,7 +78,13 @@ async def _domain_error(request: Request, exc: Exception) -> Response:
         # warning. Path only; headers and body may carry the material being guessed.
         logger.warning("authentication failed", extra={"path": request.url.path})
     # Domain messages are written for people and contain no internals, so they are shown.
-    return problem_response(status_for(exc), detail=str(exc), instance=request.url.path)
+    status = status_for(exc)
+    return problem_response(
+        status,
+        detail=str(exc),
+        instance=request.url.path,
+        headers={"WWW-Authenticate": "Bearer"} if status is HTTPStatus.UNAUTHORIZED else None,
+    )
 
 
 def register_error_handlers(app: FastAPI) -> None:

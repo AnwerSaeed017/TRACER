@@ -126,6 +126,7 @@ class Container:
     decisions: CaseDecisions
     runs: SqlAlchemyRunStore
     analyses: SqlAlchemyAnalysisStore
+    model_calls: SqlAlchemyModelCallLog
     http_clients: tuple[httpx2.AsyncClient, ...]
 
     async def aclose(self) -> None:
@@ -235,10 +236,11 @@ def build_container(
     )
     model_client = httpx2.AsyncClient(timeout=settings.llm_timeout_seconds)
     providers = model_providers(settings)
+    model_calls = SqlAlchemyModelCallLog(session_factory)
     gateway = ModelGateway(
         model_client,
         providers,
-        SqlAlchemyModelCallLog(session_factory),
+        model_calls,
         clock,
         daily_token_budget=settings.llm_daily_token_budget,
     )
@@ -304,5 +306,6 @@ def build_container(
         decisions=CaseDecisions(workflow, cases, plans, executor, access, runs),
         runs=runs,
         analyses=analyses,
+        model_calls=model_calls,
         http_clients=(connector_client, model_client),
     )

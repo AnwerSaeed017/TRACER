@@ -1,7 +1,7 @@
 """PostgreSQL storage for recovery plans and supply holds."""
 
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, cast
@@ -57,6 +57,17 @@ class SqlAlchemyRecoveryPlanRepository:
 
     async def for_case(self, tenant_id: TenantId, case_id: DisruptionCaseId) -> RecoveryPlan | None:
         return await self._one(tenant_id, RecoveryPlanRecord.case_id == case_id.value)
+
+    async def statuses(
+        self, tenant_id: TenantId, case_ids: Collection[DisruptionCaseId]
+    ) -> dict[DisruptionCaseId, PlanStatus]:
+        rows = await self._session.execute(
+            select(RecoveryPlanRecord.case_id, RecoveryPlanRecord.status).where(
+                RecoveryPlanRecord.tenant_id == tenant_id.value,
+                RecoveryPlanRecord.case_id.in_([c.value for c in case_ids]),
+            )
+        )
+        return {DisruptionCaseId(case): PlanStatus(status) for case, status in rows}
 
     async def _one(self, tenant_id: TenantId, condition: Any) -> RecoveryPlan | None:
         row = await self._session.scalar(

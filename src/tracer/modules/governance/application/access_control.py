@@ -74,6 +74,9 @@ class AccessControl:
             raise AuthenticationError
         return stored.principal
 
+    async def names(self, tenant_id: TenantId) -> dict[UserId, str]:
+        return await self._store.names(tenant_id)
+
     async def revoke_token(self, tenant_id: TenantId, token_id: UUID) -> None:
         if not await self._store.revoke_token(tenant_id, token_id, self._clock.now()):
             raise NotFoundError(f"token {token_id} does not exist or is already revoked")

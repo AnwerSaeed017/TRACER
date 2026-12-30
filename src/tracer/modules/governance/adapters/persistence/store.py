@@ -62,6 +62,15 @@ class SqlAlchemyGovernanceStore:
         )
         return StoredToken(row.id, principal, row.expires_at, row.revoked_at is not None)
 
+    async def names(self, tenant_id: TenantId) -> dict[UserId, str]:
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(ApiTokenRecord.user_id, ApiTokenRecord.name)
+                .where(ApiTokenRecord.tenant_id == tenant_id.value)
+                .order_by(ApiTokenRecord.created_at)
+            )
+            return {UserId(user): name for user, name in rows}
+
     async def revoke_token(self, tenant_id: TenantId, token_id: UUID, at: datetime) -> bool:
         async with self._sessions.begin() as session:
             revoked = await session.scalar(

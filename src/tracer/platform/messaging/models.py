@@ -69,6 +69,11 @@ class OutboxEventRecord(Base):
             "next_attempt_at",
             postgresql_where="status = 'pending'",
         ),
+        Index(  # one tenant's backlog, for its operations page
+            "ix_outbox_events_undelivered",
+            "tenant_id",
+            postgresql_where="status <> 'published'",
+        ),
         Index(
             "ix_outbox_events_processing_lease",
             "lease_expires_at",

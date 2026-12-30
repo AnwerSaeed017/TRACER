@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -165,6 +165,15 @@ class SqlAlchemyRunStore:
                 )
             )
             return {DisruptionCaseId(case): RunStatus(status) for case, status in rows}
+
+    async def counts(self, tenant_id: TenantId) -> dict[RunStatus, int]:
+        async with self._sessions() as session:
+            rows = await session.execute(
+                select(WorkflowRunRecord.status, func.count())
+                .where(WorkflowRunRecord.tenant_id == tenant_id.value)
+                .group_by(WorkflowRunRecord.status)
+            )
+            return {RunStatus(status): count for status, count in rows}
 
 
 class SqlAlchemyAnalysisStore:

@@ -127,6 +127,15 @@ class GraphExplorer:
             nodes = await uow.nodes.get_many(tenant_id, depth.keys())
         return Subgraph(nodes, tuple(edges.values()), reached_by, depth, truncated)
 
+    async def browse(
+        self, tenant_id: TenantId, type_key: str | None, *, after: GraphNodeId | None, limit: int
+    ) -> list[GraphNode]:
+        """Entities of one type (or all), in a stable order, one page at a time."""
+        async with self._unit_of_work() as uow:
+            ids = await uow.nodes.search(tenant_id, type_key, after=after, limit=limit)
+            nodes = await uow.nodes.get_many(tenant_id, ids)
+        return [nodes[i] for i in ids]
+
     async def evidence(
         self, tenant_id: TenantId, assertion_ids: Collection[AssertionId]
     ) -> dict[AssertionId, tuple[Evidence, ...]]:

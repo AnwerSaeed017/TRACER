@@ -5,7 +5,7 @@ from uuid import UUID
 
 from tracer.modules.governance.domain.access import Principal, Role
 from tracer.modules.governance.domain.policy import Policy
-from tracer.shared.identifiers import TenantId
+from tracer.shared.identifiers import TenantId, UserId
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +38,10 @@ class GovernanceStore(Protocol):
     async def add_token(self, token: StoredToken, digest: str, at: datetime) -> None: ...
 
     async def token(self, digest: str) -> StoredToken | None: ...
+
+    async def names(self, tenant_id: TenantId) -> dict[UserId, str]:
+        """Everyone who ever had access, so past decisions can be shown with a name."""
+        ...
 
     async def revoke_token(self, tenant_id: TenantId, token_id: UUID, at: datetime) -> bool: ...
 

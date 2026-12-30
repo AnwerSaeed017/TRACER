@@ -15,7 +15,8 @@ from fastapi import FastAPI
 from tracer.bootstrap.composition_root import Container, build_container
 from tracer.entrypoints.http.error_handlers import register_error_handlers
 from tracer.entrypoints.http.middleware import RequestContextMiddleware
-from tracer.entrypoints.http.routers import health, webhooks
+from tracer.entrypoints.http.routers import cases, health, knowledge, operations, webhooks
+from tracer.entrypoints.http.web_app import WebApp
 from tracer.platform.configuration.settings import load_settings
 from tracer.platform.observability.logging import configure_logging
 
@@ -47,6 +48,11 @@ def create_app(container: Container) -> FastAPI:
     register_error_handlers(app)
     app.include_router(health.router)
     app.include_router(webhooks.router)
+    app.include_router(cases.router)
+    app.include_router(knowledge.router)
+    app.include_router(operations.router)
+    if container.settings.web_dir.is_dir():  # last: it answers every path nobody else does
+        app.mount("/", WebApp(directory=container.settings.web_dir, html=True))
     return app
 
 

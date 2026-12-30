@@ -11,6 +11,7 @@ typo in an environment variable must never be able to do that to real data.
 import asyncio
 from collections.abc import AsyncIterator
 
+import httpx2
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -24,10 +25,15 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from tests.support import ALEMBIC_INI, MIGRATIONS_DIR, make_settings
+from tests.support import ALEMBIC_INI, MIGRATIONS_DIR, T0, make_settings
+from tests.world import SIMULATOR_TOKEN, World
+from tracer.bootstrap.composition_root import build_container
+from tracer.entrypoints.simulator.app import create_simulator
 from tracer.platform.configuration.settings import ENV_FILE
 from tracer.platform.database.engine import create_engine, create_session_factory
 from tracer.platform.database.migrations import current_revision, head_revision
+from tracer.shared.clock import FrozenClock
+from tracer.shared.identifiers import TenantId
 
 REQUIRED_SUFFIX = "_test"
 
@@ -125,3 +131,33 @@ async def sessions(engine: AsyncEngine, migrated: None) -> async_sessionmaker[As
     async with engine.begin() as connection:
         await connection.execute(text(f"TRUNCATE {APPLICATION_TABLES}"))
     return create_session_factory(engine)
+
+
+@pytest.fixture
+async def world(
+    sessions: async_sessionmaker[AsyncSession], test_database_url: str
+) -> AsyncIterator[World]:
+    tenant = TenantId.new()
+    client = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=create_simulator(SIMULATOR_TOKEN)),
+        base_url="http://simulator",
+    )
+    settings = make_settings(
+        database_url=test_database_url,
+        connectors=[
+            {
+                "tenant_id": str(tenant),
+                "target": t,
+                "base_url": "http://simulator",
+                "token": SIMULATOR_TOKEN,
+            }
+            for t in ("erp", "wms")
+        ],
+    )
+    container = build_container(settings, FrozenClock(T0), connector_client=client)
+    await container.ontology_registry.adopt_core(tenant, namespace="nwi", published_by="tests")
+    await container.access.create_tenant("Northwind Industrial", tenant)
+    world = World(container, client, tenant)
+    await world.load_company()
+    yield world
+    await container.aclose()

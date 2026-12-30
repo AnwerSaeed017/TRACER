@@ -4,7 +4,7 @@ A case has one plan, revised as things change, so "the plan" is never ambiguous 
 of an earlier revision can never be used for a later one.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from types import TracebackType
 from typing import Protocol, Self
 
@@ -21,6 +21,10 @@ class RecoveryPlanRepository(Protocol):
     async def for_case(
         self, tenant_id: TenantId, case_id: DisruptionCaseId
     ) -> RecoveryPlan | None: ...
+
+    async def statuses(
+        self, tenant_id: TenantId, case_ids: Collection[DisruptionCaseId]
+    ) -> dict[DisruptionCaseId, PlanStatus]: ...
 
     async def add(self, plan: RecoveryPlan) -> None: ...
 
@@ -79,6 +83,13 @@ class RecoveryPlans:
     async def for_case(self, tenant_id: TenantId, case_id: DisruptionCaseId) -> RecoveryPlan | None:
         async with self._unit_of_work() as uow:
             return await uow.plans.for_case(tenant_id, case_id)
+
+    async def statuses(
+        self, tenant_id: TenantId, case_ids: Collection[DisruptionCaseId]
+    ) -> dict[DisruptionCaseId, PlanStatus]:
+        """The plan's status for each of these cases that has one."""
+        async with self._unit_of_work() as uow:
+            return await uow.plans.statuses(tenant_id, case_ids)
 
     async def get(self, tenant_id: TenantId, plan_id: RecoveryPlanId) -> RecoveryPlan:
         async with self._unit_of_work() as uow:

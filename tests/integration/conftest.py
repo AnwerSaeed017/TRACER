@@ -99,6 +99,8 @@ async def migrated(alembic_config: Config, engine: AsyncEngine) -> None:
 
 # Every table the application writes. Each test that uses `sessions` starts from empty tables.
 APPLICATION_TABLES = (
+    "execution_attempts, recovery_plans, supply_holds, episodes, passages, "
+    "tenant_policies, api_tokens, tenants, "
     "outbox_events, processed_events, disruption_cases, inbox_messages, source_documents, "
     "graph_edge_evidence, graph_edges, graph_node_merges, graph_node_aliases, "
     "graph_node_identifiers, graph_nodes, "

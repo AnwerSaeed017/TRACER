@@ -27,6 +27,7 @@ class AttemptStatus(StrEnum):
     EXECUTING = "executing"  # request sent, waiting for the answer
     COMMITTED = "committed"  # the external system confirmed it; final
     FAILED = "failed"  # the external system confirmed it did NOT happen
+    COMPENSATED = "compensated"  # it happened and was then reversed; final
     OUTCOME_UNKNOWN = "outcome_unknown"  # no answer (timeout, lost connection): reconcile first
 
 

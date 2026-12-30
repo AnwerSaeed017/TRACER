@@ -22,7 +22,7 @@ from uuid import UUID
 
 from tracer.modules.supply_chain.application.ports import SupplyChainUnitOfWork
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
-from tracer.modules.supply_chain.domain.values import DisruptionKind
+from tracer.modules.supply_chain.domain.values import DisruptionKind, Mention
 from tracer.platform.messaging.envelope import MessageContext
 from tracer.shared.clock import Clock
 from tracer.shared.errors import InvalidValueError
@@ -41,6 +41,7 @@ class ReportedDisruption:
     impact_start: datetime | None
     impact_end: datetime | None
     possible_duplicate_of: UUID | None  # an earlier document with identical content
+    mentions: tuple[tuple[str, str], ...] = ()  # (entity type, key) as the source wrote them
 
 
 class ReportOutcome(StrEnum):
@@ -90,6 +91,7 @@ class DetectDisruptionFromReport:
                 summary=report.summary,
                 evidence_ids=[evidence],
                 impact_window=_window(report.impact_start, report.impact_end),
+                mentions=[Mention(entity_type, key) for entity_type, key in report.mentions],
                 clock=self._clock,
             )
             await uow.cases.add(case)

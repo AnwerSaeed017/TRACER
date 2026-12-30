@@ -32,6 +32,7 @@ from tracer.modules.supply_chain.domain.values import (
     CaseResolution,
     CaseStatus,
     DisruptionKind,
+    Mention,
 )
 from tracer.shared.aggregate import AggregateRoot, ensure_status
 from tracer.shared.clock import Clock
@@ -59,6 +60,7 @@ class DisruptionCase(AggregateRoot):
         impact_window: TimeRange | None,
         status: CaseStatus,
         closure: CaseClosure | None,
+        mentions: frozenset[Mention] = frozenset(),
         version: int = 0,
     ) -> None:
         """Rebuild a case from known state. New cases come from ``detect``."""
@@ -73,6 +75,7 @@ class DisruptionCase(AggregateRoot):
         self._impact_window = impact_window
         self._status = CaseStatus(status)
         self._closure = closure
+        self._mentions = frozenset(mentions)
         self._check_invariants()
 
     def _check_invariants(self) -> None:
@@ -97,6 +100,7 @@ class DisruptionCase(AggregateRoot):
         clock: Clock,
         affected: AffectedEntities | None = None,
         impact_window: TimeRange | None = None,
+        mentions: Iterable[Mention] = (),
         case_id: DisruptionCaseId | None = None,
     ) -> "DisruptionCase":
         case = cls(
@@ -110,6 +114,7 @@ class DisruptionCase(AggregateRoot):
             impact_window=impact_window,
             status=CaseStatus.DETECTED,
             closure=None,
+            mentions=frozenset(mentions),
         )
         case._record(
             DisruptionDetected(
@@ -156,6 +161,10 @@ class DisruptionCase(AggregateRoot):
     @property
     def impact_window(self) -> TimeRange | None:
         return self._impact_window
+
+    @property
+    def mentions(self) -> frozenset[Mention]:
+        return self._mentions
 
     @property
     def status(self) -> CaseStatus:

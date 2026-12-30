@@ -5,6 +5,7 @@ atomically whether an event id is new. A "check first, then insert" in Python wo
 concurrent requests both see "not there yet" and both insert.
 """
 
+from collections.abc import Collection
 from datetime import datetime
 
 from sqlalchemy import select
@@ -16,7 +17,11 @@ from tracer.modules.ingestion.adapters.persistence.models import (
     SourceDocumentRecord,
 )
 from tracer.modules.ingestion.application.ports import InboxClaim
-from tracer.modules.ingestion.domain.source_document import SourceDocument, SourceDocumentId
+from tracer.modules.ingestion.domain.source_document import (
+    Channel,
+    SourceDocument,
+    SourceDocumentId,
+)
 from tracer.shared.identifiers import TenantId
 
 
@@ -39,6 +44,30 @@ class SqlAlchemySourceDocumentStore:
             )
         )
         await self._session.flush()  # the inbox row references it
+
+    async def get_many(
+        self, tenant_id: TenantId, document_ids: Collection[SourceDocumentId]
+    ) -> list[SourceDocument]:
+        rows = await self._session.scalars(
+            select(SourceDocumentRecord)
+            .where(
+                SourceDocumentRecord.tenant_id == tenant_id.value,
+                SourceDocumentRecord.id.in_([d.value for d in document_ids]),
+            )
+            .order_by(SourceDocumentRecord.received_at, SourceDocumentRecord.id)
+        )
+        return [
+            SourceDocument(
+                id=SourceDocumentId(row.id),
+                tenant_id=TenantId(row.tenant_id),
+                channel=Channel(row.channel),
+                source_name=row.source_name,
+                media_type=row.media_type,
+                content=row.content,
+                received_at=row.received_at,
+            )
+            for row in rows
+        ]
 
     async def find_same_content(
         self, tenant_id: TenantId, content_sha256: str

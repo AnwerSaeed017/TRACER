@@ -88,6 +88,21 @@ class AffectedEntities:
         )
 
 
+@dataclass(frozen=True, slots=True, order=True)
+class Mention:
+    """Something a report names, in the reporter's words ("SHIP-501"). Which entity it means is
+    entity resolution's question; the case keeps what was actually said."""
+
+    entity_type: str  # an ontology type, e.g. SHIPMENT
+    key: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "entity_type", require_text(self.entity_type, "type", max_length=80)
+        )
+        object.__setattr__(self, "key", require_text(self.key, "key", max_length=128))
+
+
 @dataclass(frozen=True, slots=True)
 class CaseResolution:
     """How a disruption ended. RECOVERED must name the plan; IMPACT_ACCEPTED must not."""

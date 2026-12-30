@@ -28,6 +28,7 @@ class DisruptionCaseRecord(Base):
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     evidence_ids: Mapped[list[UUID]] = mapped_column(ARRAY(PG_UUID(as_uuid=True)))
     affected: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    mentions: Mapped[list[dict[str, str]]] = mapped_column(JSONB, server_default="[]")
     impact_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     impact_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # none_as_null: Python None must become SQL NULL. By default SQLAlchemy stores it as the

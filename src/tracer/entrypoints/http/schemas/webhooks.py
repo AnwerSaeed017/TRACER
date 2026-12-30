@@ -22,6 +22,9 @@ class ExternalReferencesIn(BaseModel):
     shipments: KeyList = []
     products: KeyList = []
     customer_orders: KeyList = []
+    ports: KeyList = []
+    carriers: KeyList = []
+    facilities: KeyList = []
 
 
 class DisruptionReportIn(BaseModel):

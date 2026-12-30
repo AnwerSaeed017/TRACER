@@ -16,6 +16,7 @@ The text is only matched against fixed patterns; nothing in it is executed or ob
 """
 
 import re
+from datetime import timedelta
 from typing import Final
 
 from tracer.modules.ingestion.application.intake import ReportFields
@@ -58,7 +59,14 @@ _KEY_PATTERNS: Final = {
     "shipments": re.compile(r"\bSHIP-[A-Z0-9]{1,20}\b"),
     "products": re.compile(r"\bSKU-[A-Z0-9]{1,20}\b"),
     "customer_orders": re.compile(r"\bORD-[A-Z0-9]{1,20}\b"),
+    "ports": re.compile(r"\bPORT-[A-Z0-9]{1,20}\b"),
+    "carriers": re.compile(r"\bCAR-[A-Z0-9]{1,20}\b"),
+    "facilities": re.compile(r"\bWH-[A-Z0-9]{1,20}\b"),
 }
+# "delayed by 7 days", "a delay of about 10 days": the only duration worth guessing from text.
+_DELAY: Final = re.compile(
+    r"\b(?:by|of|for)\s+(?:about\s+|approximately\s+|at least\s+)?(\d{1,3})\s+days?\b", re.I
+)
 
 
 def _kind(text: str) -> str | None:
@@ -87,15 +95,14 @@ class KeywordDisruptionExtractor:
         summary = _summary(email)
         if kind is None or not summary:
             return None
+        stated = _DELAY.search(text)
+        days = int(stated.group(1)) if stated and email.sent_at else 0
         return ReportFields(
             kind=kind,
             summary=summary,
-            impact_start=None,
-            impact_end=None,
+            impact_start=email.sent_at if days else None,
+            impact_end=email.sent_at + timedelta(days=days) if email.sent_at and days else None,
             references=ExternalReferences(
-                suppliers=_keys(_KEY_PATTERNS["suppliers"], text),
-                shipments=_keys(_KEY_PATTERNS["shipments"], text),
-                products=_keys(_KEY_PATTERNS["products"], text),
-                customer_orders=_keys(_KEY_PATTERNS["customer_orders"], text),
+                **{name: _keys(pattern, text) for name, pattern in _KEY_PATTERNS.items()}
             ),
         )

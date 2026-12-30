@@ -5,7 +5,7 @@ Resolving those keys to entities is entity resolution (M3); until then the keys 
 plain strings, and the raw document remains the evidence.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime
 from typing import ClassVar, Final
 
@@ -31,10 +31,15 @@ class ExternalReferences:
     shipments: tuple[str, ...] = ()
     products: tuple[str, ...] = ()
     customer_orders: tuple[str, ...] = ()
+    ports: tuple[str, ...] = ()
+    carriers: tuple[str, ...] = ()
+    facilities: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        for name in ("suppliers", "shipments", "products", "customer_orders"):
-            object.__setattr__(self, name, _keys(getattr(self, name), name))
+        for reference in fields(self):
+            object.__setattr__(
+                self, reference.name, _keys(getattr(self, reference.name), reference.name)
+            )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

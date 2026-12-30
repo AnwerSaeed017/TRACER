@@ -126,10 +126,7 @@ async def receive_disruption_report(
                 impact_start=report.impact_start,
                 impact_end=report.impact_end,
                 references=ExternalReferences(
-                    suppliers=tuple(report.references.suppliers),
-                    shipments=tuple(report.references.shipments),
-                    products=tuple(report.references.products),
-                    customer_orders=tuple(report.references.customer_orders),
+                    **{name: tuple(keys) for name, keys in report.references.model_dump().items()}
                 ),
             ),
         ),

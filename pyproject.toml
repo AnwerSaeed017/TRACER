@@ -114,6 +114,9 @@ modules = [
     "tracer.modules.supply_chain",
     "tracer.modules.decisioning",
     "tracer.modules.execution",
+    "tracer.modules.governance",
+    "tracer.modules.memory",
+    "tracer.modules.retrieval",
 ]
 
 [[tool.importlinter.contracts]]

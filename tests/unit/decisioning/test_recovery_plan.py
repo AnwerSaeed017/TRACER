@@ -40,7 +40,7 @@ REALLOCATE = PlannedAction(
 NOTIFY = PlannedAction(ActionKind.NOTIFY_CUSTOMER, "Tell the customer the new date")
 CONTENT = PlanContent((REALLOCATE,), Money.of("2000", "USD"), "Stock at KHI covers the order")
 CHEAPER = replace(CONTENT, estimated_cost=Money.of("1500", "USD"))
-PINNED_FINGERPRINT = "b2d6ce1987d05f7b6c6fc4769d5db3f4e668de4d1e9b38fbe18471bbf971ea97"
+PINNED_FINGERPRINT = "ad96f0cf89402473f26acb6511eee6b379ee7cf63d5fef16d4f50f5c73da040d"
 
 
 def propose(clock: FrozenClock, content: PlanContent = CONTENT) -> RecoveryPlan:
@@ -149,6 +149,7 @@ class TestHappyPath:
                 tenant_id=TENANT,
                 occurred_at=T0,
                 plan_id=plan.id,
+                case_id=CASE,
                 revision=1,
                 fingerprint=reviewed,
                 approved_by=MANAGER,

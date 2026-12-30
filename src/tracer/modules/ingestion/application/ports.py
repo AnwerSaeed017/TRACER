@@ -1,6 +1,6 @@
 """What ingestion use cases need from outside. Adapters implement these."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from types import TracebackType
@@ -20,6 +20,12 @@ class InboxClaim:
 
 class SourceDocumentStore(Protocol):
     async def add(self, document: SourceDocument) -> None: ...
+
+    async def get_many(
+        self, tenant_id: TenantId, document_ids: Collection[SourceDocumentId]
+    ) -> list[SourceDocument]:
+        """These documents of this tenant, oldest first. Unknown ids are absent."""
+        ...
 
     async def find_same_content(
         self, tenant_id: TenantId, content_sha256: str

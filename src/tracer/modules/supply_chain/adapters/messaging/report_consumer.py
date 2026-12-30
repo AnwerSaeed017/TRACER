@@ -20,6 +20,17 @@ from tracer.platform.messaging.dispatcher import PermanentDeliveryError
 from tracer.platform.messaging.envelope import EventEnvelope, MessageContext
 from tracer.shared.identifiers import TenantId
 
+# How the report names each kind of thing -> the ontology type it can mean.
+_TYPE_OF = {
+    "suppliers": "SUPPLIER",
+    "shipments": "SHIPMENT",
+    "products": "PRODUCT",
+    "customer_orders": "CUSTOMER_ORDER",
+    "ports": "PORT",
+    "carriers": "CARRIER",
+    "facilities": "FACILITY",
+}
+
 
 class _ReportPayloadV1(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
@@ -30,6 +41,7 @@ class _ReportPayloadV1(BaseModel):
     impact_start: AwareDatetime | None = None
     impact_end: AwareDatetime | None = None
     possible_duplicate_of: UUID | None = None
+    references: dict[str, tuple[str, ...]] = {}
 
 
 class DisruptionReportConsumer:
@@ -66,6 +78,12 @@ class DisruptionReportConsumer:
                 impact_start=payload.impact_start,
                 impact_end=payload.impact_end,
                 possible_duplicate_of=payload.possible_duplicate_of,
+                mentions=tuple(
+                    (_TYPE_OF[name], key)
+                    for name, keys in payload.references.items()
+                    if name in _TYPE_OF
+                    for key in keys
+                ),
             ),
             event_id=envelope.event_id,
             context=MessageContext(

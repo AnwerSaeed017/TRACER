@@ -1,11 +1,13 @@
 """What the supply-chain use cases need from the outside world. Adapters implement these."""
 
+from collections.abc import Collection
 from datetime import datetime
 from types import TracebackType
 from typing import Protocol, Self
 from uuid import UUID
 
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
+from tracer.modules.supply_chain.domain.values import CaseStatus
 from tracer.shared.identifiers import DisruptionCaseId, EvidenceId, TenantId
 
 
@@ -18,6 +20,17 @@ class DisruptionCaseRepository(Protocol):
         self, tenant_id: TenantId, evidence_id: EvidenceId
     ) -> DisruptionCase | None:
         """The oldest open case that cites this evidence, if any."""
+        ...
+
+    async def page(
+        self,
+        tenant_id: TenantId,
+        statuses: Collection[CaseStatus],
+        *,
+        before: DisruptionCase | None,
+        limit: int,
+    ) -> list[DisruptionCase]:
+        """Newest first, starting after ``before`` (keyset)."""
         ...
 
     async def add(self, case: DisruptionCase) -> None:

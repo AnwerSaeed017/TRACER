@@ -5,12 +5,12 @@ Python, and every column is visible here. Saving a case also writes its pending 
 the outbox in the same session, so state and events are committed together or not at all.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import CursorResult, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracer.modules.supply_chain.adapters.persistence.models import DisruptionCaseRecord
@@ -22,6 +22,7 @@ from tracer.modules.supply_chain.domain.values import (
     CaseResolution,
     CaseStatus,
     DisruptionKind,
+    Mention,
     ResolutionOutcome,
 )
 from tracer.platform.messaging.outbox import OutboxWriter
@@ -75,6 +76,30 @@ class SqlAlchemyDisruptionCaseRepository:
         )
         record = (await self._session.execute(statement)).scalar_one_or_none()
         return None if record is None else _to_domain(record)
+
+    async def page(
+        self,
+        tenant_id: TenantId,
+        statuses: Collection[CaseStatus],
+        *,
+        before: DisruptionCase | None,
+        limit: int,
+    ) -> list[DisruptionCase]:
+        statement = select(DisruptionCaseRecord).where(
+            DisruptionCaseRecord.tenant_id == tenant_id.value,
+            DisruptionCaseRecord.status.in_([s.value for s in statuses]),
+        )
+        if before is not None:
+            statement = statement.where(
+                tuple_(DisruptionCaseRecord.detected_at, DisruptionCaseRecord.id)
+                < (before.detected_at, before.id.value)
+            )
+        rows = await self._session.scalars(
+            statement.order_by(
+                DisruptionCaseRecord.detected_at.desc(), DisruptionCaseRecord.id.desc()
+            ).limit(limit)
+        )
+        return [_to_domain(r) for r in rows]
 
     async def add(self, case: DisruptionCase) -> None:
         events = case.pending_events
@@ -195,6 +220,7 @@ def _columns(case: DisruptionCase, version: int) -> dict[str, Any]:
         "impact_start": window.start if window else None,
         "impact_end": window.end if window else None,
         "closure": _closure_to_json(case.closure),
+        "mentions": [{"entity_type": m.entity_type, "key": m.key} for m in sorted(case.mentions)],
         "version": version,
     }
 
@@ -216,5 +242,6 @@ def _to_domain(record: DisruptionCaseRecord) -> DisruptionCase:
         impact_window=window,
         status=CaseStatus(record.status),
         closure=_closure_from_json(record.closure),
+        mentions=frozenset(Mention(**m) for m in record.mentions),
         version=record.version,
     )

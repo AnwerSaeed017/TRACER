@@ -21,7 +21,7 @@ MAX_ACTIONS: Final = 50
 # Version of the canonical form below. Changing how anything is serialised (decimals, enums,
 # new fields) means a new version, so stored approvals stay checkable against the form they
 # were made with. Part of the hashed payload.
-FINGERPRINT_VERSION: Final = 1
+FINGERPRINT_VERSION: Final = 2
 
 
 class PlanStatus(StrEnum):
@@ -41,7 +41,9 @@ class ActionKind(StrEnum):
 
 
 # Actions that move goods must say which product and how much.
-GOODS_ACTIONS: Final = frozenset(ActionKind) - {ActionKind.NOTIFY_CUSTOMER}
+GOODS_ACTIONS: Final = frozenset(
+    {ActionKind.REALLOCATE_INVENTORY, ActionKind.SWITCH_SUPPLIER, ActionKind.SPLIT_SHIPMENT}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,9 +52,13 @@ class PlannedAction:
     description: str
     product_id: ProductId | None = None
     quantity: Quantity | None = None
+    # What the executing system needs: (name, value) pairs such as ("lot", "<id>"). Approved with
+    # everything else; sorted, so their order never changes the fingerprint.
+    parameters: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "kind", ActionKind(self.kind))
+        object.__setattr__(self, "parameters", tuple(sorted(self.parameters)))
         object.__setattr__(
             self,
             "description",
@@ -75,12 +81,16 @@ class PlanContent:
     estimated_cost: Money
     rationale: str
     evidence_ids: frozenset[EvidenceId] = frozenset()
+    valid_until: datetime | None = None  # after this the data behind the plan is stale
+    policy_version: int = 0  # the tenant policy it was made under
 
     def __post_init__(self) -> None:
         if not isinstance(self.actions, tuple) or not self.actions:
             raise InvalidValueError("a plan needs at least one action")
         if len(self.actions) > MAX_ACTIONS:
             raise InvalidValueError(f"a plan has at most {MAX_ACTIONS} actions")
+        if self.valid_until is not None:
+            object.__setattr__(self, "valid_until", require_utc(self.valid_until, "valid_until"))
         if self.estimated_cost.is_negative:
             raise InvalidValueError("estimated cost cannot be negative")
         object.__setattr__(
@@ -125,6 +135,7 @@ def plan_fingerprint(plan_id: RecoveryPlanId, revision: int, content: PlanConten
                     if action.quantity
                     else None
                 ),
+                "parameters": [list(pair) for pair in action.parameters],
             }
             for action in content.actions
         ],
@@ -133,6 +144,8 @@ def plan_fingerprint(plan_id: RecoveryPlanId, revision: int, content: PlanConten
             content.estimated_cost.currency,
         ],
         "rationale": content.rationale,
+        "valid_until": content.valid_until.isoformat() if content.valid_until else None,
+        "policy_version": content.policy_version,
         "evidence_ids": sorted(str(e) for e in content.evidence_ids),
     }
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)

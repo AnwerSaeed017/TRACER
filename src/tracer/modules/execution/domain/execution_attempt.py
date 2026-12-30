@@ -1,6 +1,6 @@
 """ExecutionAttempt: one approved action carried out in one external system.
 
-    PENDING ──start──► EXECUTING ──succeeded──► COMMITTED (final)
+    PENDING ──start──► EXECUTING ──succeeded──► COMMITTED ──compensate──► COMPENSATED (final)
                            │
                            ├──failed──► FAILED ──start (retryable, tries left)──► EXECUTING
                            │
@@ -12,9 +12,12 @@ it must first be reconciled by asking the external system what actually happened
 try sends the same idempotency key, so even a mistaken resend is ignored downstream.
 """
 
-from typing import ClassVar
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Any, ClassVar
 
 from tracer.modules.execution.domain.events import (
+    ActionCompensated,
     ActionExecuted,
     ExecutionFailed,
     ExecutionOutcomeUnknown,
@@ -55,6 +58,8 @@ class ExecutionAttempt(AggregateRoot):
         action_index: int,
         target: TargetSystem,
         operation: str,
+        payload: Mapping[str, Any] | None = None,
+        reversible: bool = False,
         max_tries: int,
         status: AttemptStatus,
         tries: int,
@@ -71,6 +76,8 @@ class ExecutionAttempt(AggregateRoot):
         self._action_index = action_index
         self._target = TargetSystem(target)
         self._operation = require_text(operation, "operation", max_length=MAX_OPERATION_LENGTH)
+        self._payload = MappingProxyType(dict(payload or {}))
+        self._reversible = reversible
         self._max_tries = max_tries
         self._status = AttemptStatus(status)
         self._tries = tries
@@ -88,8 +95,9 @@ class ExecutionAttempt(AggregateRoot):
             raise InvalidValueError("tries must be between 0 and max_tries")
         if (self._status is AttemptStatus.PENDING) != (self._tries == 0):
             raise InvalidValueError("an attempt has tries exactly when it has been started")
-        if (self._status is AttemptStatus.COMMITTED) != (self._external_reference is not None):
-            raise InvalidValueError("a committed attempt, and only it, has an external reference")
+        applied = self._status in {AttemptStatus.COMMITTED, AttemptStatus.COMPENSATED}
+        if applied != (self._external_reference is not None):
+            raise InvalidValueError("an applied attempt, and only it, has an external reference")
         if (self._status is AttemptStatus.FAILED) != (self._last_failure is not None):
             raise InvalidValueError("a failed attempt, and only it, has a failure")
 
@@ -103,6 +111,8 @@ class ExecutionAttempt(AggregateRoot):
         action_index: int,
         target: TargetSystem,
         operation: str,
+        payload: Mapping[str, Any] | None = None,
+        reversible: bool = False,
         max_tries: int = DEFAULT_MAX_TRIES,
         attempt_id: ExecutionAttemptId | None = None,
     ) -> "ExecutionAttempt":
@@ -115,6 +125,8 @@ class ExecutionAttempt(AggregateRoot):
             action_index=action_index,
             target=target,
             operation=operation,
+            payload=payload,
+            reversible=reversible,
             max_tries=max_tries,
             status=AttemptStatus.PENDING,
             tries=0,
@@ -151,6 +163,15 @@ class ExecutionAttempt(AggregateRoot):
     @property
     def operation(self) -> str:
         return self._operation
+
+    @property
+    def payload(self) -> Mapping[str, Any]:
+        """What the external system is asked to do, exactly as approved."""
+        return self._payload
+
+    @property
+    def reversible(self) -> bool:
+        return self._reversible
 
     @property
     def idempotency_key(self) -> str:
@@ -272,6 +293,23 @@ class ExecutionAttempt(AggregateRoot):
                 plan_id=self._plan_id,
                 applied=applied,
                 external_reference=self._external_reference,
+            )
+        )
+
+    def compensate(self, reason: str, clock: Clock) -> None:
+        """Record that the external system reversed this action."""
+        ensure_status(_NAME, self._status, "compensate", {AttemptStatus.COMMITTED})
+        if not self._reversible or self._external_reference is None:
+            raise BusinessRuleError("this action cannot be reversed")
+        self._status = AttemptStatus.COMPENSATED
+        self._record(
+            ActionCompensated(
+                tenant_id=self._tenant_id,
+                occurred_at=clock.now(),
+                attempt_id=self._id,
+                plan_id=self._plan_id,
+                external_reference=self._external_reference,
+                reason=require_text(reason, "reason", max_length=MAX_REASON_LENGTH),
             )
         )
 

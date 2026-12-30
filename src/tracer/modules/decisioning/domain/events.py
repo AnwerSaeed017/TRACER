@@ -25,10 +25,24 @@ class RecoveryPlanValidated(DomainEvent):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class RecoveryPlanEndorsed(DomainEvent):
+    """One approval of several needed. The plan is not approved yet."""
+
+    EVENT_TYPE: ClassVar[str] = "decisioning.recovery_plan_endorsed"
+
+    plan_id: RecoveryPlanId
+    case_id: DisruptionCaseId
+    revision: int
+    fingerprint: str
+    endorsed_by: UserId
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class RecoveryPlanApproved(DomainEvent):
     EVENT_TYPE: ClassVar[str] = "decisioning.recovery_plan_approved"
 
     plan_id: RecoveryPlanId
+    case_id: DisruptionCaseId
     revision: int
     fingerprint: str
     approved_by: UserId
@@ -39,6 +53,7 @@ class RecoveryPlanRejected(DomainEvent):
     EVENT_TYPE: ClassVar[str] = "decisioning.recovery_plan_rejected"
 
     plan_id: RecoveryPlanId
+    case_id: DisruptionCaseId
     revision: int
     reason: str
     violations: tuple[str, ...]  # rule failures from validation; empty for a human rejection

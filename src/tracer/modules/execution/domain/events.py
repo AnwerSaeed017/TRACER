@@ -44,6 +44,16 @@ class ExecutionOutcomeUnknown(DomainEvent):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class ActionCompensated(DomainEvent):
+    EVENT_TYPE: ClassVar[str] = "execution.action_compensated"
+
+    attempt_id: ExecutionAttemptId
+    plan_id: RecoveryPlanId
+    external_reference: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class ExecutionReconciled(DomainEvent):
     EVENT_TYPE: ClassVar[str] = "execution.execution_reconciled"
 

@@ -11,6 +11,9 @@
   reviewed and refuses if the plan has changed since.
 - Any revision, even of an approved plan, returns it to PROPOSED: it must be validated and
   approved again.
+- A plan can need two approvals (tenant policy): the first is an *endorsement* and leaves the plan
+  VALIDATED; the second must come from someone else. Both are bound to the same fingerprint.
+- A plan past ``valid_until`` cannot be approved: the stock and dates behind it are stale.
 - Validation results come from deterministic checks in code (M5/M8); the plan only records
   them. A failed validation must list what failed.
 """
@@ -21,6 +24,7 @@ from typing import ClassVar
 
 from tracer.modules.decisioning.domain.events import (
     RecoveryPlanApproved,
+    RecoveryPlanEndorsed,
     RecoveryPlanProposed,
     RecoveryPlanRejected,
     RecoveryPlanRevised,
@@ -61,6 +65,7 @@ class RecoveryPlan(AggregateRoot):
         approval: Approval | None,
         violations: tuple[str, ...],
         status_reason: str | None,
+        endorsements: tuple[Approval, ...] = (),
         version: int = 0,
     ) -> None:
         """Rebuild a plan from known state. New plans come from ``propose``."""
@@ -75,6 +80,7 @@ class RecoveryPlan(AggregateRoot):
         self._approval = approval
         self._violations = violations
         self._status_reason = status_reason
+        self._endorsements = endorsements
         self._check_invariants()
 
     def _check_invariants(self) -> None:
@@ -85,6 +91,8 @@ class RecoveryPlan(AggregateRoot):
             raise InvalidValueError("only an approved plan has an approval")
         if self._approval is not None and self._approval.fingerprint != self.fingerprint:
             raise InvalidValueError("the approval is for different plan content")
+        if any(e.fingerprint != self.fingerprint for e in self._endorsements):
+            raise InvalidValueError("an endorsement is for different plan content")
         needs_reason = self._status in {PlanStatus.REJECTED, PlanStatus.WITHDRAWN}
         if needs_reason != (self._status_reason is not None):
             raise InvalidValueError("rejected and withdrawn plans, and only they, have a reason")
@@ -158,6 +166,11 @@ class RecoveryPlan(AggregateRoot):
         return self._approval
 
     @property
+    def endorsements(self) -> tuple[Approval, ...]:
+        """Approvals given so far while more are needed."""
+        return self._endorsements
+
+    @property
     def violations(self) -> tuple[str, ...]:
         return self._violations
 
@@ -198,6 +211,7 @@ class RecoveryPlan(AggregateRoot):
                 tenant_id=self._tenant_id,
                 occurred_at=now,
                 plan_id=self._id,
+                case_id=self._case_id,
                 revision=self._revision,
                 reason=_VALIDATION_FAILED,
                 violations=found,
@@ -205,20 +219,42 @@ class RecoveryPlan(AggregateRoot):
             )
         )
 
-    def approve(self, *, by: UserId, fingerprint: str, clock: Clock) -> None:
+    def approve(
+        self, *, by: UserId, fingerprint: str, clock: Clock, approvals_needed: int = 1
+    ) -> None:
         ensure_status(_NAME, self._status, "approve", {PlanStatus.VALIDATED})
         if fingerprint != self.fingerprint:
             raise BusinessRuleError(
                 f"the plan changed after it was reviewed; review revision {self._revision} again"
             )
         now = clock.now()
-        self._approval = Approval(approved_by=by, approved_at=now, fingerprint=fingerprint)
+        if self._content.valid_until is not None and now > self._content.valid_until:
+            raise BusinessRuleError("this plan has expired; plan again with current data")
+        if any(e.approved_by == by for e in self._endorsements):
+            raise BusinessRuleError("a second person must give the second approval")
+        approval = Approval(approved_by=by, approved_at=now, fingerprint=fingerprint)
+        if len(self._endorsements) + 1 < approvals_needed:
+            self._endorsements = (*self._endorsements, approval)
+            self._record(
+                RecoveryPlanEndorsed(
+                    tenant_id=self._tenant_id,
+                    occurred_at=now,
+                    plan_id=self._id,
+                    case_id=self._case_id,
+                    revision=self._revision,
+                    fingerprint=fingerprint,
+                    endorsed_by=by,
+                )
+            )
+            return
+        self._approval = approval
         self._status = PlanStatus.APPROVED
         self._record(
             RecoveryPlanApproved(
                 tenant_id=self._tenant_id,
                 occurred_at=now,
                 plan_id=self._id,
+                case_id=self._case_id,
                 revision=self._revision,
                 fingerprint=fingerprint,
                 approved_by=by,
@@ -235,6 +271,7 @@ class RecoveryPlan(AggregateRoot):
                 tenant_id=self._tenant_id,
                 occurred_at=clock.now(),
                 plan_id=self._id,
+                case_id=self._case_id,
                 revision=self._revision,
                 reason=reason,
                 violations=(),
@@ -250,6 +287,7 @@ class RecoveryPlan(AggregateRoot):
         self._revision += 1
         self._status = PlanStatus.PROPOSED
         self._approval = None
+        self._endorsements = ()
         self._violations = ()
         self._status_reason = None
         self._record(
@@ -267,6 +305,7 @@ class RecoveryPlan(AggregateRoot):
         reason = require_text(reason, "reason", max_length=MAX_REASON_LENGTH)
         self._status = PlanStatus.WITHDRAWN
         self._approval = None
+        self._endorsements = ()
         self._status_reason = reason
         self._record(
             RecoveryPlanWithdrawn(

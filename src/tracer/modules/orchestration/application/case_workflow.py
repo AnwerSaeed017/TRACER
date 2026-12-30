@@ -624,11 +624,14 @@ def _facts(analysis: Mapping[str, Any]) -> list[ContextItem]:
     if situation["stock_on_hold"]:
         fact(f"Stock on hold: {', '.join(situation['stock_on_hold'])}.", "graph")
     penalty = impact["penalty"]
-    fact(
-        f"If nobody acts, late orders: {impact['late_orders']} of {len(impact['orders'])}, "
-        f"costing {amount_text(money_from(penalty))}.",
-        "deduction",
-    )
+    if impact["late_orders"]:
+        text = (
+            f"If nobody acts, late orders: {impact['late_orders']} of {len(impact['orders'])}, "
+            f"costing {amount_text(money_from(penalty))}."
+        )
+    else:
+        text = "If nobody acts, no order is late."
+    fact(text, "deduction")
     for order in [o for o in impact["orders"] if o["late_days"]][:5]:
         why = (
             f" It would be {order['without_disruption']} days late anyway."

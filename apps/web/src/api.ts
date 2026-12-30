@@ -254,7 +254,7 @@ export async function call<T>(
     detail?: string;
     errors?: { loc: string[]; msg: string }[];
   } | null;
-  const fields = problem?.errors?.map((e) => `${e.loc.at(-1)}: ${e.msg}`).join("; ");
+  const fields = problem?.errors?.map((e) => (e.loc.length ? `${e.loc.at(-1)}: ${e.msg}` : e.msg)).join("; ");
   throw new ApiError(
     response.status,
     fields || problem?.detail || `The server answered with an error (${response.status}).`,

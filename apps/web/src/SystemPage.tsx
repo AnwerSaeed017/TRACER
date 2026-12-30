@@ -123,7 +123,7 @@ function Import() {
             {report.created} created, {report.updated} updated, {report.unchanged} unchanged,{" "}
             {report.rejected} rejected.
           </p>
-          <ul>
+          <ul className="plain">
             {report.problems.slice(0, 20).map((p) => (
               <li key={p}>{p}</li>
             ))}

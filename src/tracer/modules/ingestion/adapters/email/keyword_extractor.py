@@ -9,7 +9,9 @@ extractor has a measured baseline to beat (M9). Its limits are deliberate and kn
 - **summary**: the subject, or the first non-empty body line;
 - **references**: identifiers that look like TRACER-style business keys (SUP-001, SHIP-501,
   SKU-P9, ORD-101); other numbering schemes are not recognised (a per-tenant pattern list is
-  configuration, for when a real customer's formats are known);
+  configuration, for when a real customer's formats are known). For a kind that *is* one party's
+  problem, only the party in a sentence that states the problem counts, if there is one: others
+  are bystanders ("PORT-QAS still has free berths");
 - **impact window**: only a stated number of days, counted from when the email was sent (dates in
   free text are too ambiguous for rules).
 
@@ -64,6 +66,13 @@ _KEY_PATTERNS: Final = {
     "carriers": re.compile(r"\bCAR-[A-Z0-9]{1,20}\b"),
     "facilities": re.compile(r"\bWH-[A-Z0-9]{1,20}\b"),
 }
+# The kinds that are one party's problem, and where that party is named.
+_PROBLEM_PARTY: Final = {
+    "supplier_failure": "suppliers",
+    "capacity_shortage": "suppliers",
+    "port_congestion": "ports",
+}
+_SENTENCE_END: Final = re.compile(r"[.!?;](?=\s|$)|\n\s*\n")
 # "delayed by 7 days", "a delay of about 10 days": the only duration worth guessing from text.
 _DELAY: Final = re.compile(
     r"\b(?:by|of|for)\s+(?:about\s+|approximately\s+|at least\s+)?(\d{1,3})\s+days?\b", re.I
@@ -82,6 +91,16 @@ def _keys(pattern: re.Pattern[str], text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(pattern.findall(text)))[:MAX_KEYS_PER_KIND]
 
 
+def _references(text: str, kind: str) -> ExternalReferences:
+    found = {name: _keys(pattern, text) for name, pattern in _KEY_PATTERNS.items()}
+    if party := _PROBLEM_PARTY.get(kind):
+        phrases = dict(KIND_RULES)[kind]
+        sentences = (" ".join(s.lower().split()) for s in _SENTENCE_END.split(text))
+        stated = " ".join(s for s in sentences if any(p in s for p in phrases)).upper()
+        found[party] = _keys(_KEY_PATTERNS[party], stated) or found[party]
+    return ExternalReferences(**found)
+
+
 def _summary(email: ParsedEmail) -> str:
     if email.subject.strip():
         return email.subject.strip()[:MAX_SUMMARY_CHARACTERS]
@@ -91,7 +110,7 @@ def _summary(email: ParsedEmail) -> str:
 
 class KeywordDisruptionExtractor:
     def extract(self, email: ParsedEmail) -> ReportFields | None:
-        text = f"{email.subject}\n{email.body_text}"
+        text = f"{email.subject}\n\n{email.body_text}"
         kind = _kind(text)
         summary = _summary(email)
         if kind is None or not summary:
@@ -103,7 +122,5 @@ class KeywordDisruptionExtractor:
             summary=summary,
             impact_start=email.sent_at if days else None,
             impact_end=email.sent_at + timedelta(days=days) if email.sent_at and days else None,
-            references=ExternalReferences(
-                **{name: _keys(pattern, text) for name, pattern in _KEY_PATTERNS.items()}
-            ),
+            references=_references(text, kind),
         )

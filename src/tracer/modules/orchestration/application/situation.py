@@ -215,14 +215,17 @@ def _direct_hits(
             and n.properties.get("status") not in _OVER
             and all(linked[n.id] & group for group in groups)
         }
-        if case.kind is DisruptionKind.SUPPLIER_FAILURE:
-            # What is already under way has left the supplier; its failure cannot stop it.
-            exposed = {
-                i for i in exposed if reach.nodes[i].properties.get("status") != "in_transit"
-            }
         if groups and not exposed and not shipments:
             notes.gap("no open shipment matches what the report describes")
         shipments |= exposed
+    if case.kind is DisruptionKind.SUPPLIER_FAILURE and source:
+        # What is already under way has left the supplier; its failure cannot stop it.
+        for i in sorted(shipments, key=str):
+            node = named.get(i) or reach.nodes[i]
+            if node.properties.get("status") == "in_transit":
+                shipments.discard(i)
+                if i in named:
+                    notes.assume(f"{_label(node)} is under way, so the failure does not delay it")
     products |= {
         e.target_id for e in reach.edges if e.relation_key == "CARRIES" and e.source_id in shipments
     }

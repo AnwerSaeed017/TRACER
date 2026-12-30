@@ -232,3 +232,13 @@ class GraphEdgeEvidenceRecord(Base):
         CheckConstraint(f"stance IN ({_STANCES})", name="stance_valid"),
         Index("ix_graph_edge_evidence_source", "tenant_id", "source_id"),
     )
+
+
+class DataImportRecord(Base):
+    """How old each source system's data is. One row per system: the last complete import."""
+
+    __tablename__ = "data_imports"
+
+    tenant_id: Mapped[UUID] = mapped_column(primary_key=True)
+    source_system: Mapped[str] = mapped_column(String(60), primary_key=True)
+    as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True))

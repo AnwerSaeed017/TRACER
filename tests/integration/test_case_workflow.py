@@ -16,6 +16,7 @@ from tracer.modules.decisioning.application.supply_holds import SupplyHolds
 from tracer.modules.governance.domain.access import PermissionDeniedError
 from tracer.modules.orchestration.application.runner import RunStatus
 from tracer.modules.reasoning.domain.recovery import Strategy
+from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
 from tracer.modules.supply_chain.domain.values import CaseStatus
 from tracer.shared.errors import BusinessRuleError
 from tracer.shared.identifiers import DisruptionCaseId, EvidenceId
@@ -78,7 +79,8 @@ async def test_the_next_similar_case_remembers(world: World) -> None:
     assert [s["case_id"] for s in analysis["similar"]] == [str(first.id)]
     # The first case's report is found through the graph: both affect the same port.
     assert {e["distance"] for e in analysis["evidence"]} == {0, 1}
-    assert any("policy" in a for a in analysis["situation"]["assumptions"])
+    # It does not say how long: what the first case found is used, not the policy's guess.
+    assert any("7 days late, as another case" in a for a in analysis["situation"]["assumptions"])
     assert any("other recovery plans" in a for a in analysis["situation"]["assumptions"])
 
 
@@ -172,7 +174,9 @@ async def test_limits_are_respected_and_other_options_can_be_chosen(world: World
 
 
 async def test_a_dismissed_case_ends_its_workflow(world: World) -> None:
-    case = await world.email(*CONGESTION)
+    case = await world.email("Shipment late", "SHIP-501 is delayed.")
+    assumptions = (await world.analysis(case))["situation"]["assumptions"]
+    assert "nobody states how long it will last: 5 days are assumed (policy)" in assumptions
     await world.container.decisions.dismiss(world.planner, case.id, "false alarm")
     await world.settle()
     assert await world.status(case) is RunStatus.DONE
@@ -248,7 +252,98 @@ async def test_a_new_disruption_can_break_an_earlier_plan(world: World) -> None:
     assert await world.status(second) is RunStatus.DONE
     assert len(await world.operations()) > already
     holds = SupplyHolds(SqlAlchemyHoldStore(world.container.session_factory), world.container.clock)
-    held = await holds.of_other_cases(world.tenant, DisruptionCaseId.new())
+    held = await holds.of_other_cases(world.tenant, DisruptionCaseId.new(), data_as_of=None)
     [need] = [o for o in analysis["impact"]["orders"] if o["label"] == "ORD-103"]
     promised = sum(h.quantity for h in held if h.order_id == need["id"])
     assert promised == 100
+
+
+async def test_a_stalled_export_does_not_free_what_a_plan_uses(world: World) -> None:
+    first = await world.email(*CONGESTION)
+    await world.approve(first)
+    in_use = "supply already used by other recovery plans is not available here"
+
+    world.container.clock.advance(timedelta(days=8))  # type: ignore[attr-defined]
+    second = await world.email(*CONGESTION)
+    assumptions = (await world.analysis(second))["situation"]["assumptions"]
+    assert in_use in assumptions
+    assert f"the figures from '{SOURCE_SYSTEM}' are 8 days old and still hold" in assumptions
+
+    await world.load_company()  # the export runs again: its figures now count
+    third = await world.email(*CONGESTION)
+    situation = (await world.analysis(third))["situation"]
+    assert not any(in_use in a or "days old" in a for a in situation["assumptions"])
+
+
+async def buy(world: World) -> DisruptionCase:
+    """A long delay, and the option that buys from other suppliers and tells a customer."""
+    case = await world.email(CONGESTION[0], "Congestion at PORT-KHI, arrivals delayed by 30 days.")
+    await world.container.decisions.choose(world.planner, case.id, Strategy.CAUTIOUS)
+    return case
+
+
+async def test_a_plan_carried_out_in_part_can_be_settled_by_hand(world: World) -> None:
+    case = await buy(world)
+    await world.simulator(
+        "POST", "/faults", json={"fault": "refused", "operation": "notify_customer"}
+    )
+    await world.approve(case)
+    decisions = world.container.decisions
+    assert ("create_purchase_order", False) in await world.operations()  # it cannot be undone
+    assert (await world.analysis(case))["execution"]["result"] == "needs_attention"
+    with pytest.raises(BusinessRuleError, match="settle them first"):  # it would buy twice
+        await decisions.replan(
+            world.planner, case.id, max_spend=None, excluded_suppliers=frozenset(),
+            protected_orders=frozenset(),
+        )  # fmt: skip
+    await decisions.accept_impact(world.approver, case.id, "The customer was told by phone.")
+    await world.settle()
+    assert await world.status(case) is RunStatus.DONE
+    # What was bought is still promised: it is not free for the next case.
+    holds = SupplyHolds(SqlAlchemyHoldStore(world.container.session_factory), world.container.clock)
+    held = await holds.of_other_cases(world.tenant, DisruptionCaseId.new(), data_as_of=None)
+    assert "offer" in {h.kind for h in held}
+
+
+async def test_an_earlier_purchase_is_not_forgotten_when_its_supplier_fails(world: World) -> None:
+    await world.approve(await buy(world))
+    case = await world.email(
+        "Force majeure", "SUP-003 declares force majeure. Production is stopped for 40 days."
+    )
+    analysis = await world.analysis(case)
+    assert analysis["impact"]["late_orders"] == 1  # the order that counts on the purchase
+    situation = analysis["situation"]
+    [note] = [a for a in situation["assumptions"] if "stands until someone cancels it" in a]
+    assert "ordered 50 x" in note
+    assert "SUP-003" in note
+
+
+async def test_two_disruptions_at_once_are_planned_as_what_they_are_together(world: World) -> None:
+    first = await world.email("Shipment late", "SHIP-501 is delayed by 25 days.")
+    assert await world.status(first) is RunStatus.WAITING  # nobody has decided, and the ERP
+    # still shows the old date
+
+    second = await world.email("Shipment late", "SHIP-504 is delayed by 9 days.")
+    analysis = await world.analysis(second)
+    known = "is 25 days late, as another case says"
+    assert any("SHIP-501" in a and known in a for a in analysis["situation"]["assumptions"])
+    assert {s["label"] for s in analysis["situation"]["shipments"]} == {"SHIP-504"}
+    late = {o["label"]: o for o in analysis["impact"]["orders"] if o["late_days"]}
+    # Late because of the first disruption, and said so: this one did not cause it.
+    assert late["ORD-101"]["without_disruption"] > 0
+
+    await world.container.decisions.dismiss(world.planner, first.id, "a false alarm")
+    await world.settle()
+    third = await world.email("Shipment late", "SHIP-503 is delayed by 9 days.")
+    assumptions = (await world.analysis(third))["situation"]["assumptions"]
+    assert not any("SHIP-501" in a for a in assumptions)
+
+
+async def test_nothing_is_bought_from_a_supplier_another_case_knows_has_failed(
+    world: World,
+) -> None:
+    await world.email("Force majeure", "SUP-003 declares force majeure, stopped for 40 days.")
+    case = await world.email(CONGESTION[0], "Congestion at PORT-KHI, arrivals delayed by 30 days.")
+    analysis = await world.analysis(case)
+    assert "SUP-003" not in str(analysis["options"])
+    assert any("SUP-003" in a for a in analysis["situation"]["assumptions"])

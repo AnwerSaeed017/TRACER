@@ -113,23 +113,25 @@ class TestHolds:
         capacity = {self.SOURCE: Decimal(100)}
         cases = [DisruptionCaseId.new() for _ in range(8)]
         results = await asyncio.gather(
-            *(holds.acquire(TENANT, c, self.hold(30), capacity) for c in cases),
+            *(holds.acquire(TENANT, c, self.hold(30), capacity, data_as_of=T0) for c in cases),
             return_exceptions=True,
         )
         won = [c for c, r in zip(cases, results, strict=True) if r is None]
         assert len(won) == 3
         assert sum(isinstance(r, SupplyTakenError) for r in results) == 5
         # Repeating one's own hold replaces it, and releasing makes room.
-        await holds.acquire(TENANT, won[0], self.hold(40), capacity)
+        await holds.acquire(TENANT, won[0], self.hold(40), capacity, data_as_of=T0)
         await holds.release(TENANT, won[1])
-        await holds.acquire(TENANT, DisruptionCaseId.new(), self.hold(30), capacity)
+        await holds.acquire(TENANT, DisruptionCaseId.new(), self.hold(30), capacity, data_as_of=T0)
 
     async def test_one_case_at_most_takes_over_a_broken_promise(self, sessions: Sessions) -> None:
         holds = SupplyHolds(SqlAlchemyHoldStore(sessions), FrozenClock(T0))
         capacity = {self.SOURCE: Decimal(100)}
-        await holds.acquire(TENANT, DisruptionCaseId.new(), self.hold(80), capacity)
+        await holds.acquire(TENANT, DisruptionCaseId.new(), self.hold(80), capacity, data_as_of=T0)
         with pytest.raises(SupplyTakenError):  # there is no room without taking it over
-            await holds.acquire(TENANT, DisruptionCaseId.new(), self.hold(40), capacity)
+            await holds.acquire(
+                TENANT, DisruptionCaseId.new(), self.hold(40), capacity, data_as_of=T0
+            )
         results = await asyncio.gather(
             *(
                 holds.acquire(
@@ -138,22 +140,32 @@ class TestHolds:
                     self.hold(40),
                     capacity,
                     instead_of=self.hold(80),
+                    data_as_of=T0,
                 )
                 for _ in range(2)
             ),
             return_exceptions=True,
         )
         assert sorted(isinstance(r, SupplyTakenError) for r in results) == [False, True]
-        assert await holds.of_other_cases(TENANT, DisruptionCaseId.new()) == self.hold(40)
+        assert await holds.of_other_cases(
+            TENANT, DisruptionCaseId.new(), data_as_of=T0
+        ) == self.hold(40)
 
-    async def test_a_hold_expires(self, sessions: Sessions) -> None:
-        case = DisruptionCaseId.new()
-        early = SupplyHolds(SqlAlchemyHoldStore(sessions), FrozenClock(T0))
-        await early.acquire(TENANT, case, self.hold(1), {self.SOURCE: Decimal(1)})
-        assert len(await early.of_other_cases(TENANT, DisruptionCaseId.new())) == 1
-        assert await early.of_other_cases(TENANT, case) == []
-        later = SupplyHolds(SqlAlchemyHoldStore(sessions), FrozenClock(T0 + timedelta(days=8)))
-        assert await later.of_other_cases(TENANT, DisruptionCaseId.new()) == []
+    async def test_a_hold_ends_with_newer_data_not_with_time(self, sessions: Sessions) -> None:
+        case, other = DisruptionCaseId.new(), DisruptionCaseId.new()
+        one = {self.SOURCE: Decimal(1)}
+        clock = FrozenClock(T0)
+        holds = SupplyHolds(SqlAlchemyHoldStore(sessions), clock)
+        await holds.acquire(TENANT, case, self.hold(1), one, data_as_of=T0)
+        assert await holds.of_other_cases(TENANT, case, data_as_of=T0) == []
+        clock.advance(timedelta(days=30))
+        for stalled in (None, T0, T0 + timedelta(days=6)):  # the export stopped: still promised
+            assert await holds.of_other_cases(TENANT, other, data_as_of=stalled) == self.hold(1)
+            with pytest.raises(SupplyTakenError):
+                await holds.acquire(TENANT, other, self.hold(1), one, data_as_of=stalled)
+        booked = T0 + timedelta(days=8)
+        assert await holds.of_other_cases(TENANT, other, data_as_of=booked) == []
+        await holds.acquire(TENANT, other, self.hold(1), one, data_as_of=booked)
 
 
 async def test_attempts_are_prepared_once_and_saved_with_their_events(sessions: Sessions) -> None:

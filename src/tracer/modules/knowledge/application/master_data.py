@@ -8,11 +8,14 @@
 An ERP export, a CSV converted to this shape or a nightly job all use it. Sending the same file
 again changes nothing; sending a changed one updates exactly what changed, and the graph keeps
 what was believed before. A wrong row is reported and skipped: 1 bad row never blocks 10,000.
+
+When each system was last imported is remembered: whoever plans has to know how old the data is.
 """
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Final
+from datetime import datetime
+from typing import Any, Final, Protocol
 
 from tracer.modules.knowledge.application.assertion_ledger import (
     AssertionLedger,
@@ -22,6 +25,7 @@ from tracer.modules.knowledge.application.assertion_ledger import (
 from tracer.modules.knowledge.application.entity_registry import EntityRegistry
 from tracer.modules.knowledge.domain.assertions import AssertionStatus, Evidence
 from tracer.modules.knowledge.domain.identity import Alias, ExternalIdentifier, GraphNodeId
+from tracer.shared.clock import Clock
 from tracer.shared.errors import DomainError, InvalidValueError
 from tracer.shared.identifiers import EvidenceId, TenantId
 
@@ -60,10 +64,24 @@ class ImportReport:
             self.problems.append(f"{where}: {error}")
 
 
+class ImportLog(Protocol):
+    async def completed(self, tenant_id: TenantId, source_system: str, as_of: datetime) -> None:
+        """Remember that this system's data is known as of then; an older moment is ignored."""
+        ...
+
+    async def data_as_of(self, tenant_id: TenantId) -> Mapping[str, datetime]:
+        """Source system -> when its last complete import started."""
+        ...
+
+
 class MasterDataImport:
-    def __init__(self, registry: EntityRegistry, ledger: AssertionLedger) -> None:
+    def __init__(
+        self, registry: EntityRegistry, ledger: AssertionLedger, log: ImportLog, clock: Clock
+    ) -> None:
         self._registry = registry
         self._ledger = ledger
+        self._log = log
+        self._clock = clock
 
     async def run(
         self,
@@ -74,7 +92,7 @@ class MasterDataImport:
         relations: Sequence[RelationRow],
         evidence: EvidenceId,
     ) -> ImportReport:
-        report = ImportReport()
+        report, started = ImportReport(), self._clock.now()
         nodes: dict[tuple[str, str], GraphNodeId] = {}
         for row in entities:
             try:
@@ -89,6 +107,7 @@ class MasterDataImport:
             except DomainError as error:
                 where = f"{relation.type_key} {relation.source[1]} -> {relation.target[1]}"
                 report.reject(where, error)
+        await self._log.completed(tenant_id, source_system, started)
         return report
 
     async def _entity(

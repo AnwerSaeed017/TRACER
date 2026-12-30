@@ -1,7 +1,7 @@
 """What a case analysis looks like when stored and shown: plain JSON, amounts as strings.
 
-Only ``option_from`` reads back what the planner decided (flows and expedites); everything else
-in the stored analysis is for people and is never used as input to a decision.
+Only what code decided is read back: the planner's flows (``flows_from``) and what a disruption
+changes (``disruption_from``). Everything else is for people, never input to a decision.
 """
 
 from collections.abc import Mapping, Sequence
@@ -13,7 +13,7 @@ from tracer.modules.orchestration.application.situation import Situation
 from tracer.modules.reasoning.domain.abduction import Diagnosis, Hypothesis, Observation
 from tracer.modules.reasoning.domain.counterfactual import Attribution
 from tracer.modules.reasoning.domain.deduction import Outcome
-from tracer.modules.reasoning.domain.network import Flow, SourceKind
+from tracer.modules.reasoning.domain.network import Disruption, Flow, SourceKind
 from tracer.modules.reasoning.domain.recovery import Limits, Option, Strategy
 from tracer.shared.money import Money
 
@@ -122,6 +122,22 @@ def limits_from(data: Mapping[str, Any]) -> Limits:
         max_spend=None if spend is None else money_from(spend),
         excluded_suppliers=frozenset(data["excluded_suppliers"]),
         protected_orders=frozenset(data["protected_orders"]),
+    )
+
+
+def disruption_view(disruption: Disruption) -> Json:
+    return {
+        "delay_days": dict(disruption.delay_days),
+        "unusable_lots": sorted(disruption.unusable_lots),
+        "unavailable_suppliers": sorted(disruption.unavailable_suppliers),
+    }
+
+
+def disruption_from(data: Mapping[str, Any]) -> Disruption:
+    return Disruption(
+        data["delay_days"],
+        frozenset(data["unusable_lots"]),
+        frozenset(data["unavailable_suppliers"]),
     )
 
 

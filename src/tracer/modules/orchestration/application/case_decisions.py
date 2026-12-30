@@ -18,7 +18,8 @@ from tracer.shared.errors import BusinessRuleError, NotFoundError
 from tracer.shared.identifiers import DisruptionCaseId
 from tracer.shared.money import Money
 
-_UNDER_WAY = {AttemptStatus.EXECUTING, AttemptStatus.COMMITTED, AttemptStatus.OUTCOME_UNKNOWN}
+_OPEN = frozenset({AttemptStatus.EXECUTING, AttemptStatus.OUTCOME_UNKNOWN})
+_UNDER_WAY = _OPEN | {AttemptStatus.COMMITTED}
 
 
 class CaseDecisions:
@@ -94,8 +95,10 @@ class CaseDecisions:
         await self._plans.withdraw(by.tenant_id, case_id, "the case was dismissed")
 
     async def accept_impact(self, by: Principal, case_id: DisruptionCaseId, summary: str) -> None:
+        """Also the way out when a plan was carried out only in part (a purchase cannot be undone):
+        a person settles the rest in the ERP and says so here. What was done stays reserved."""
         by.require(Role.APPROVER)
-        await self._not_under_way(by, case_id)
+        await self._not_under_way(by, case_id, _OPEN)
         resolution = CaseResolution(ResolutionOutcome.IMPACT_ACCEPTED, summary)
         await self._cases.resolve(by.tenant_id, case_id, resolution, by=by.user_id)
         await self._plans.withdraw(by.tenant_id, case_id, "the impact was accepted")
@@ -112,12 +115,17 @@ class CaseDecisions:
             raise NotFoundError("this case has no recovery plan yet")
         return plan
 
-    async def _not_under_way(self, by: Principal, case_id: DisruptionCaseId) -> None:
+    async def _not_under_way(
+        self,
+        by: Principal,
+        case_id: DisruptionCaseId,
+        statuses: frozenset[AttemptStatus] = _UNDER_WAY,
+    ) -> None:
         plan = await self._plans.for_case(by.tenant_id, case_id)
         if plan is None:
             return
         attempts = await self._executor.attempts(by.tenant_id, plan.id)
-        if any(a.status in _UNDER_WAY for a in attempts):
+        if any(a.status in statuses for a in attempts):
             raise BusinessRuleError(
                 "actions of this plan are already carried out or may have been; settle them first"
             )

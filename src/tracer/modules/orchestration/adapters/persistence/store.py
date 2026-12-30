@@ -18,6 +18,8 @@ from tracer.modules.orchestration.application.runner import (
     RunView,
     StepRecord,
 )
+from tracer.modules.orchestration.application.views import disruption_from
+from tracer.modules.reasoning.domain.network import Disruption
 from tracer.shared.clock import Clock
 from tracer.shared.identifiers import DisruptionCaseId, TenantId
 
@@ -196,6 +198,19 @@ class SqlAlchemyAnalysisStore:
                 )
             )
             return {DisruptionCaseId(case): dict(sections) for case, sections in rows}
+
+    async def disruptions(
+        self, tenant_id: TenantId, *, excluding: DisruptionCaseId, since: datetime | None
+    ) -> list[Disruption]:
+        found = CaseAnalysisRecord.sections["disruption"]
+        query = select(found).where(
+            CaseAnalysisRecord.tenant_id == tenant_id.value,
+            CaseAnalysisRecord.case_id != excluding.value,
+        )
+        if since is not None:
+            query = query.where(CaseAnalysisRecord.updated_at > since)
+        async with self._sessions() as session:
+            return [disruption_from(d) for d in await session.scalars(query) if d is not None]
 
     async def save(
         self, tenant_id: TenantId, case_id: DisruptionCaseId, sections: Mapping[str, Any]

@@ -27,6 +27,7 @@ from tracer.modules.decisioning.application.supply_holds import SupplyHolds, Sup
 from tracer.modules.decisioning.domain.recovery_plan import RecoveryPlan
 from tracer.modules.decisioning.domain.values import MAX_ACTIONS, PlanContent, PlanStatus
 from tracer.modules.execution.application.plan_executor import ExecutionResult, PlanExecutor
+from tracer.modules.execution.domain.values import AttemptStatus
 from tracer.modules.knowledge.application.assertion_ledger import AssertionLedger, Statement
 from tracer.modules.knowledge.application.entity_registry import EntityRegistry
 from tracer.modules.knowledge.domain.assertions import Evidence
@@ -56,6 +57,7 @@ from tracer.modules.orchestration.application.situation import (
 from tracer.modules.orchestration.application.views import (
     amount_text,
     diagnosis_view,
+    disruption_view,
     flows_from,
     limits_from,
     limits_view,
@@ -425,10 +427,14 @@ class CaseWorkflow:
         """What the case is waiting for is read from the domain, never from a message: a lost,
         late or repeated wake-up cannot execute anything that was not approved."""
         case = await self._s.cases.get(tenant, case_id)
-        if not case.is_open:
-            await self._s.holds.release(tenant, case_id)
-            return Step.END
         plan = await self._s.plans.for_case(tenant, case_id)
+        if not case.is_open:
+            attempts = await self._s.executor.attempts(tenant, plan.id) if plan else ()
+            if not any(a.status is AttemptStatus.COMMITTED for a in attempts):
+                await self._s.holds.release(tenant, case_id)  # else the goods are really used
+            if case.status is CaseStatus.DISMISSED:  # a false alarm must not reach other cases
+                await self._s.analyses.save(tenant, case_id, {"disruption": None})
+            return Step.END
         approved = plan is not None and plan.status is PlanStatus.APPROVED
         return Step.EXECUTE if approved else Step.DECIDE
 
@@ -491,6 +497,7 @@ class CaseWorkflow:
                 holds_for(option),
                 situation.capacity,
                 instead_of=situation.broken,
+                data_as_of=situation.data_as_of,
             )
         except SupplyTakenError as error:
             return str(error)
@@ -557,6 +564,7 @@ def _impact(situation: Situation, baseline: Option) -> dict[str, Any]:
     attributions = attribute(situation.network, situation.disruption)
     return {
         "situation": situation_view(situation),
+        "disruption": disruption_view(situation.disruption),  # for other cases to count with
         "impact": outcome_view(baseline.likely, attributions),
     }
 
@@ -593,7 +601,7 @@ def _rationale(option: Option, baseline: Option) -> str:
     late, before = len(option.likely.late_orders), len(baseline.likely.late_orders)
     expected, worst = amount_text(baseline.expected_total), amount_text(baseline.worst_total)
     if option.strategy is Strategy.DO_NOTHING:
-        return f"No intervention pays off: {before} orders are late, expected cost {expected}."
+        return f"No intervention pays off. Late orders: {before}. Expected cost: {expected}."
     return (
         f"Late orders: {late} instead of {before}. "
         f"Expected total cost {amount_text(option.expected_total)} instead of {expected}; "
@@ -617,7 +625,7 @@ def _facts(analysis: Mapping[str, Any]) -> list[ContextItem]:
         fact(f"Stock on hold: {', '.join(situation['stock_on_hold'])}.", "graph")
     penalty = impact["penalty"]
     fact(
-        f"If nobody acts, {impact['late_orders']} of {len(impact['orders'])} orders are late, "
+        f"If nobody acts, late orders: {impact['late_orders']} of {len(impact['orders'])}, "
         f"costing {amount_text(money_from(penalty))}.",
         "deduction",
     )
@@ -644,7 +652,7 @@ def _facts(analysis: Mapping[str, Any]) -> list[ContextItem]:
             f"Proposed ({chosen['strategy'].replace('_', ' ')}): "
             + "; ".join(a["description"] for a in chosen["actions"][:8])
             + f". Spend now {amount_text(money_from(chosen['spend']))}, "
-            f"{chosen['likely']['late_orders']} orders late, expected total cost "
+            f"late orders {chosen['likely']['late_orders']}, expected total cost "
             f"{amount_text(money_from(chosen['expected_total']))}, "
             f"worst case {amount_text(money_from(chosen['worst_total']))}.",
             "planner",

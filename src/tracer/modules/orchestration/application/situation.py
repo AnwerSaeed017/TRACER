@@ -9,6 +9,9 @@ Nothing is guessed silently. A fact that is missing becomes a *gap* (the item is
 named), a value that was filled in becomes an *assumption*. Both are shown to whoever decides.
 
 What other open plans already hold is subtracted: two cases never plan with the same goods.
+What other cases know and the ERP does not show yet (a late shipment, a failed supplier, stock on
+hold) is a fact here: two disruptions at once are planned as what they are together.
+How old the data is, is part of the answer: old stock figures make a confident, wrong plan.
 """
 
 import math
@@ -17,9 +20,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
-from tracer.modules.decisioning.application.supply_holds import Hold, SourceKey, SupplyHolds
+from tracer.modules.decisioning.application.supply_holds import (
+    HOLD_LIFETIME,
+    Hold,
+    SourceKey,
+    SupplyHolds,
+)
 from tracer.modules.governance.application.access_control import AccessControl
 from tracer.modules.governance.domain.policy import Policy
 from tracer.modules.knowledge.application.entity_resolver import EntityResolver, Mention
@@ -29,6 +37,7 @@ from tracer.modules.knowledge.application.graph_explorer import (
     Subgraph,
     Walk,
 )
+from tracer.modules.knowledge.application.master_data import ImportLog
 from tracer.modules.knowledge.domain.assertions import Assertion
 from tracer.modules.knowledge.domain.identity import GraphNodeId
 from tracer.modules.knowledge.domain.nodes import GraphNode
@@ -49,7 +58,7 @@ from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
 from tracer.modules.supply_chain.domain.values import DisruptionKind
 from tracer.shared.clock import Clock
 from tracer.shared.errors import BusinessRuleError, InvalidValueError
-from tracer.shared.identifiers import EvidenceId
+from tracer.shared.identifiers import DisruptionCaseId, EvidenceId, TenantId
 from tracer.shared.money import Money
 
 IN, OUT, BOTH = Direction.IN, Direction.OUT, Direction.BOTH
@@ -104,11 +113,19 @@ class Situation:
     late: Mapping[str, bool]  # shipment -> late, for every shipment in the network
     assumptions: tuple[str, ...]
     gaps: tuple[str, ...]
-    data_as_of: datetime | None
+    data_as_of: datetime | None  # when the oldest system behind this was last imported
 
     @property
     def entity_ids(self) -> frozenset[str]:
         return frozenset(str(n.id) for n in self.named) | frozenset(self.network.products)
+
+
+class KnownDisruptions(Protocol):
+    async def disruptions(
+        self, tenant_id: TenantId, *, excluding: DisruptionCaseId, since: datetime | None
+    ) -> list[Disruption]:
+        """What other cases last worked on after ``since`` (None: ever) found out."""
+        ...
 
 
 class SituationBuilder:
@@ -116,19 +133,24 @@ class SituationBuilder:
         self,
         resolver: EntityResolver,
         explorer: GraphExplorer,
+        imports: ImportLog,
         holds: SupplyHolds,
+        others: KnownDisruptions,
         access: AccessControl,
         clock: Clock,
     ) -> None:
         self._resolver = resolver
         self._explorer = explorer
+        self._imports = imports
         self._holds = holds
+        self._others = others
         self._access = access
         self._clock = clock
 
     async def build(self, case: DisruptionCase) -> Situation:
         tenant = case.tenant_id
         policy = await self._access.policy(tenant)
+        imported = await self._imports.data_as_of(tenant)  # before the data itself is read
         notes = _Notes()
         named: dict[GraphNodeId, GraphNode] = {}
         for mention in sorted(case.mentions):
@@ -146,13 +168,29 @@ class SituationBuilder:
 
         reach = await self._walk(case, named.keys(), _TO_SHIPMENTS, 2)
         hit, products = _direct_hits(case, named, reach, notes)
+        if case.kind is DisruptionKind.SUPPLIER_FAILURE:
+            # What an earlier plan bought there has no shipment yet, but an order counts on it.
+            suppliers = {str(i) for i, n in named.items() if n.type_key == "SUPPLIER"}
+            products |= {
+                GraphNodeId.parse(h.product_id)
+                for h in await self._holds.of_other_cases(tenant, case.id, data_as_of=None)
+                if h.kind == SourceKind.OFFER and h.source_id in suppliers
+            }
         demand = await self._walk(case, products, _TO_DEMAND, 2)
         in_scope = {n.id for n in demand.of_type("PRODUCT")} | products
         supply = await self._walk(case, in_scope, _TO_SUPPLY, 3)
-        held = await self._holds.of_other_cases(tenant, case.id)
+        now = self._clock.now()
+        as_of = _oldest(
+            supply, imported, now, timedelta(hours=policy.policy.plan_valid_hours), notes
+        )
+        held = await self._holds.of_other_cases(tenant, case.id, data_as_of=as_of)
+        # As with holds: the ERP gets that long to show what a case found out.
+        since = None if as_of is None else as_of - HOLD_LIFETIME
+        others = await self._others.disruptions(tenant, excluding=case.id, since=since)
         return _Assembly(
-            case, policy.policy, policy.version, named, hit, supply, held, notes, self._clock.now()
-        ).build()
+            case, policy.policy, policy.version, named, hit, supply, held, _joined(others), notes,
+            now, as_of,
+        ).build()  # fmt: skip
 
     async def _walk(
         self,
@@ -187,6 +225,41 @@ class _Notes:
 
     def assume(self, text: str) -> None:
         self.assumptions[text] = None
+
+
+def _oldest(
+    graph: Subgraph,
+    imported: Mapping[str, datetime],
+    now: datetime,
+    fresh_for: timedelta,
+    notes: _Notes,
+) -> datetime | None:
+    """How old the figures of this network are: as old as the oldest system that supplies them."""
+    systems = {
+        i.source_system
+        for n in graph.of_type("INVENTORY_LOT", "SHIPMENT", "CUSTOMER_ORDER")
+        for i in n.identifiers
+    }
+    known = {s: imported[s] for s in sorted(systems) if s in imported}
+    for system, as_of in known.items():
+        if now - as_of > fresh_for:
+            hours = (now - as_of) // timedelta(hours=1)
+            age = f"{hours // 24} days" if hours >= 48 else f"{hours} hours"
+            notes.assume(f"the figures from '{system}' are {age} old and still hold")
+    return min(known.values(), default=None)
+
+
+def _joined(disruptions: Sequence[Disruption]) -> Disruption:
+    """All of them at once; of two delays of one shipment, the longer."""
+    delays: dict[str, int] = {}
+    for d in disruptions:
+        for shipment, days in d.delay_days.items():
+            delays[shipment] = max(days, delays.get(shipment, 0))
+    return Disruption(
+        delays,
+        frozenset().union(*(d.unusable_lots for d in disruptions)),
+        frozenset().union(*(d.unavailable_suppliers for d in disruptions)),
+    )
 
 
 def _direct_hits(
@@ -247,12 +320,14 @@ class _Assembly:
         hit: set[GraphNodeId],
         graph: Subgraph,
         held: Sequence[Hold],
+        known: Disruption,
         notes: _Notes,
         now: datetime,
+        as_of: datetime | None,
     ) -> None:
         self.case, self.policy, self.policy_version = case, policy, policy_version
         self.named, self.hit, self.graph, self.held = named, hit, graph, held
-        self.notes, self.now = notes, now
+        self.known, self.notes, self.now, self.as_of = known, notes, now, as_of
         self.labels = {str(i): _label(n) for i, n in graph.nodes.items()}
         self.units: dict[str, str] = {}
         self.edges: dict[str, list[Assertion]] = defaultdict(list)
@@ -278,10 +353,16 @@ class _Assembly:
             offers=self._offers(),
             horizon_days=self.policy.horizon_days,
         )
-        capacity = {(k.value, s, p): q for (k, s, p), q in capacities(network).items()}
         disruption = self._disruption(network)
+        network = self._with_known(network, disruption)
+        capacity = {(k.value, s, p): q for (k, s, p), q in capacities(network).items()}
         late = {
-            s.id: disruption.delay_days.get(s.id, 0) > 0 or self._own_delay(s.id) > 0
+            s.id: max(
+                disruption.delay_days.get(s.id, 0),
+                self.known.delay_days.get(s.id, 0),
+                self._own_delay(s.id),
+            )
+            > 0
             for s in network.shipments
         }
         broken = frozenset(
@@ -291,7 +372,6 @@ class _Assembly:
             or h.source_id in disruption.unusable_lots
             or h.source_id in disruption.unavailable_suppliers
         )
-        recorded = [e.recorded_from for e in self.graph.edges]
         return Situation(
             case=self.case,
             policy=self.policy,
@@ -306,7 +386,7 @@ class _Assembly:
             late=late,
             assumptions=tuple(self.notes.assumptions),
             gaps=tuple(self.notes.gaps),
-            data_as_of=max(recorded, default=None),
+            data_as_of=self.as_of,
         )
 
     # ------------------------------------------------------------------ parts
@@ -500,7 +580,8 @@ class _Assembly:
         return Disruption(delays, unavailable_suppliers=failed)
 
     def _delay(self, shipment: str) -> int:
-        """The reporter's own estimate, else the ERP's new date, else the tenant's assumption."""
+        """The reporter's own estimate, else what another case or the ERP knows, else the tenant's
+        assumption."""
         window, booked = self.case.impact_window, self._own_delay(shipment)
         if window is not None:
             stated = math.ceil((window.end - window.start) / DAY)
@@ -510,11 +591,45 @@ class _Assembly:
                     f"not the {booked} days in the ERP"
                 )
             return stated
+        if elsewhere := self.known.delay_days.get(shipment, 0):
+            days = max(booked, elsewhere)
+            self.notes.assume(f"{self.labels[shipment]}: {days} days late, as another case found")
+            return days
         if booked:
             return booked
         days = self.policy.assumed_delay_days.get(self.case.kind.value, 5)
         self.notes.assume(f"nobody states how long it will last: {days} days are assumed (policy)")
         return days
+
+    def _with_known(self, network: Network, disruption: Disruption) -> Network:
+        """What other cases found out, except about what this case itself is about."""
+        delays = {
+            s.id: extra
+            for s in network.shipments
+            if s.id not in disruption.delay_days
+            and (extra := self.known.delay_days.get(s.id, 0) - self._own_delay(s.id)) > 0
+        }
+        on_hold = self.known.unusable_lots - disruption.unusable_lots
+        failed = self.known.unavailable_suppliers - disruption.unavailable_suppliers
+        for s in network.shipments:
+            if s.id in delays:
+                days = self.known.delay_days[s.id]
+                self.notes.assume(f"{s.label} is {days} days late, as another case says")
+        for lot in network.lots:
+            if lot.id in on_hold:
+                self.notes.assume(f"{lot.label} is on hold, as another case says")
+        for supplier in sorted({o.label for o in network.offers if o.supplier_id in failed}):
+            self.notes.assume(f"{supplier} cannot deliver, as another case says")
+        return replace(
+            network,
+            shipments=tuple(
+                replace(s, arrives_at=s.arrives_at + delays.get(s.id, 0) * DAY)
+                for s in network.shipments
+            ),
+            lots=tuple(lot for lot in network.lots if lot.id not in on_hold),
+            reservations=tuple(r for r in network.reservations if r.lot_id not in on_hold),
+            offers=tuple(o for o in network.offers if o.supplier_id not in failed),
+        )
 
     def _own_delay(self, shipment: str) -> int:
         known = self.graph.nodes[GraphNodeId.parse(shipment)].properties
@@ -547,7 +662,14 @@ class _Assembly:
         for hold in sorted(broken, key=lambda h: (h.order_id, h.source)):
             if hold.order_id in open_orders:
                 self.notes.assume(
-                    f"{open_orders[hold.order_id]} is planned again: this breaks an earlier plan"
+                    f"{open_orders[hold.order_id]} counts on goods an earlier plan gave it; "
+                    "it is planned again"
+                )
+            if hold.kind == SourceKind.OFFER and hold.source_id in self.labels:
+                self.notes.assume(
+                    f"an earlier plan ordered {hold.quantity.normalize():f} x "
+                    f"{network.products.get(hold.product_id, 'a product')} from "
+                    f"{self.labels[hold.source_id]}; that order stands until someone cancels it"
                 )
             if hold.kind == SourceKind.SHIPMENT:
                 promised.append(

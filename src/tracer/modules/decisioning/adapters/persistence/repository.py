@@ -134,6 +134,7 @@ class SqlAlchemyHoldStore:
         capacity: Mapping[SourceKey, Decimal],
         *,
         instead_of: Collection[Hold],
+        data_as_of: datetime,
         now: datetime,
         expires_at: datetime,
     ) -> list[SourceKey]:
@@ -153,7 +154,7 @@ class SqlAlchemyHoldStore:
                 )
             held: dict[SourceKey, Decimal] = defaultdict(Decimal)
             replaced: dict[UUID, Hold] = {}
-            for row_id, other in await self._active(session, tenant_id, case_id, now):
+            for row_id, other in await self._active(session, tenant_id, case_id, data_as_of):
                 if other in instead_of:
                     replaced[row_id] = other
                 else:
@@ -187,10 +188,11 @@ class SqlAlchemyHoldStore:
             await self._release(session, tenant_id, at, SupplyHoldRecord.case_id == case_id.value)
 
     async def active(
-        self, tenant_id: TenantId, *, excluding: DisruptionCaseId, at: datetime
+        self, tenant_id: TenantId, *, excluding: DisruptionCaseId, data_as_of: datetime
     ) -> list[Hold]:
         async with self._sessions() as session:
-            return [hold for _, hold in await self._active(session, tenant_id, excluding, at)]
+            rows = await self._active(session, tenant_id, excluding, data_as_of)
+            return [hold for _, hold in rows]
 
     @staticmethod
     async def _release(
@@ -208,14 +210,17 @@ class SqlAlchemyHoldStore:
 
     @staticmethod
     async def _active(
-        session: AsyncSession, tenant_id: TenantId, excluding: DisruptionCaseId, at: datetime
+        session: AsyncSession,
+        tenant_id: TenantId,
+        excluding: DisruptionCaseId,
+        data_as_of: datetime,
     ) -> list[tuple[UUID, Hold]]:
         rows = await session.scalars(
             select(SupplyHoldRecord).where(
                 SupplyHoldRecord.tenant_id == tenant_id.value,
                 SupplyHoldRecord.case_id != excluding.value,
                 SupplyHoldRecord.released_at.is_(None),
-                SupplyHoldRecord.expires_at > at,
+                SupplyHoldRecord.expires_at > data_as_of,
             )
         )
         return [

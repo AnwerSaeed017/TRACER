@@ -60,7 +60,11 @@ export function Decision({ data, me, onChanged }: Props) {
             Try again
           </button>
         )}
-        <p className="hint">Trying again is safe: an action that already happened is not repeated.</p>
+        <p className="hint">
+          Trying again is safe: an action that already happened is not repeated.
+          {data.needs === "attention" &&
+            " If you settled the rest in the ERP yourself, close the case with “Accept the consequences”."}
+        </p>
       </>
     );
   } else if (data.needs === "decision" && plan) {

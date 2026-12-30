@@ -45,6 +45,7 @@ from tracer.modules.ingestion.application.intake import (
     ReceivesDisruptionReports,
 )
 from tracer.modules.ingestion.domain.source_document import SourceDocumentId
+from tracer.modules.knowledge.adapters.persistence.import_log import SqlAlchemyImportLog
 from tracer.modules.knowledge.adapters.persistence.unit_of_work import (
     SqlAlchemyGraphUnitOfWork,
     SqlAlchemyOntologyUnitOfWork,
@@ -214,6 +215,7 @@ def build_container(
     entity_resolver = EntityResolver(graph_unit_of_work, ontology_registry)
     assertion_ledger = AssertionLedger(graph_unit_of_work, ontology_registry, clock)
     graph_explorer = GraphExplorer(graph_unit_of_work, clock)
+    imports = SqlAlchemyImportLog(session_factory)
 
     documents = DocumentReader(ingestion_unit_of_work, parser)
 
@@ -259,7 +261,9 @@ def build_container(
     workflow = CaseWorkflow(
         CaseServices(
             cases=cases,
-            situations=SituationBuilder(entity_resolver, graph_explorer, holds, access, clock),
+            situations=SituationBuilder(
+                entity_resolver, graph_explorer, imports, holds, analyses, access, clock
+            ),
             evidence=evidence,
             memory=memory,
             planner=CpSatPlanner(settings.planner_time_limit_seconds),
@@ -306,7 +310,7 @@ def build_container(
         entity_resolver=entity_resolver,
         assertion_ledger=assertion_ledger,
         graph_explorer=graph_explorer,
-        master_data=MasterDataImport(entity_registry, assertion_ledger),
+        master_data=MasterDataImport(entity_registry, assertion_ledger, imports, clock),
         documents=documents,
         archive=DocumentArchive(ingestion_unit_of_work, clock),
         access=access,

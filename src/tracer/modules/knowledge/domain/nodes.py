@@ -9,6 +9,10 @@
 - Identifiers and aliases are only ever added. Duplicates are no-ops.
 - A merge never deletes: the merged node keeps its identifiers, aliases and history and points
   at its survivor; a reversal is recorded on the same merge record.
+- No node is ever more than MAX_MERGE_DEPTH merges away from its canonical node (see merge_into).
+
+Size limits apply to *writes* only. The constructor does not enforce them: lowering a limit later
+must never make stored nodes unreadable.
 """
 
 import json
@@ -42,6 +46,16 @@ from tracer.shared.guards import require_text, require_utc
 from tracer.shared.identifiers import EvidenceId, TenantId, UserId
 
 MAX_DISPLAY_NAME_LENGTH: Final = 300
+# A real entity is known in a handful of systems (ERP, WMS, TMS, procurement portal, per-site
+# codes, codes kept from a past ERP migration): tens, not hundreds. Every write reloads them all.
+MAX_IDENTIFIERS_PER_NODE: Final = 100
+# Trade names, abbreviations, former names, transliterations: again tens.
+MAX_ALIASES_PER_NODE: Final = 100
+# Properties are the entity's current description. Long documents are evidence
+# (source_documents), not node properties. One maximal TEXT attribute (100,000 characters) fits.
+MAX_PROPERTIES_BYTES: Final = 256 * 1024
+# Lookups follow merged_into; a chain is bounded so every lookup is.
+MAX_MERGE_DEPTH: Final = 32
 _NAME = "graph node"
 
 
@@ -66,9 +80,22 @@ def _validated(
 ) -> None:
     if ontology.tenant_id != tenant_id:
         raise BusinessRuleError("a node must be validated with its own tenant's ontology")
+    size = len(json.dumps(dict(properties), ensure_ascii=False).encode("utf-8"))
+    if size > MAX_PROPERTIES_BYTES:
+        raise InvalidValueError(
+            f"properties are too large ({size} bytes; at most {MAX_PROPERTIES_BYTES}); "
+            "long documents belong in evidence, not on the node"
+        )
     problems = ontology.validate_properties(type_key, properties)
     if problems:
         raise OntologyError(problems)
+
+
+def _within_limits(identifiers: frozenset[ExternalIdentifier], aliases: frozenset[Alias]) -> None:
+    if len(identifiers) > MAX_IDENTIFIERS_PER_NODE:
+        raise BusinessRuleError(f"a node has at most {MAX_IDENTIFIERS_PER_NODE} identifiers")
+    if len(aliases) > MAX_ALIASES_PER_NODE:
+        raise BusinessRuleError(f"a node has at most {MAX_ALIASES_PER_NODE} aliases")
 
 
 class GraphNode(AggregateRoot):
@@ -142,6 +169,8 @@ class GraphNode(AggregateRoot):
             raise OntologyError(problems)
         frozen = _frozen_properties(properties)
         _validated(ontology, tenant_id, type_key, frozen)
+        identifiers, aliases = frozenset(identifiers), frozenset(aliases)
+        _within_limits(identifiers, aliases)
         now = clock.now()
         node = cls(
             node_id=node_id or GraphNodeId.new(),
@@ -152,8 +181,8 @@ class GraphNode(AggregateRoot):
             validated_under=ontology.snapshot_id,
             status=NodeStatus.ACTIVE,
             merged_into=None,
-            identifiers=frozenset(identifiers),
-            aliases=frozenset(aliases),
+            identifiers=identifiers,
+            aliases=aliases,
             merges=(),
             created_at=now,
         )
@@ -260,6 +289,7 @@ class GraphNode(AggregateRoot):
         ensure_status(_NAME, self._status, "assign an identifier to", {NodeStatus.ACTIVE})
         if identifier in self._identifiers:
             return
+        _within_limits(self._identifiers | {identifier}, self._aliases)
         self._identifiers = self._identifiers | {identifier}
         self._record(
             IdentifierAssigned(
@@ -275,6 +305,7 @@ class GraphNode(AggregateRoot):
         ensure_status(_NAME, self._status, "add an alias to", {NodeStatus.ACTIVE})
         if alias in self._aliases:
             return
+        _within_limits(self._identifiers, self._aliases | {alias})
         self._aliases = self._aliases | {alias}
         self._record(
             AliasAdded(
@@ -289,8 +320,17 @@ class GraphNode(AggregateRoot):
         by: UserId,
         reason: str,
         evidence_ids: Iterable[EvidenceId],
+        descendant_depth: int,
         clock: Clock,
     ) -> None:
+        """Merge this node into ``survivor``.
+
+        ``descendant_depth`` is the longest chain of nodes already merged into this one (0 if
+        none). The survivor must be active, so it is canonical (depth 0): after the merge, the
+        deepest node in this node's tree is ``descendant_depth + 1`` merges from its canonical
+        node, and no other node's chain changes. Refusing when that exceeds MAX_MERGE_DEPTH keeps
+        every chain bounded.
+        """
         ensure_status(_NAME, self._status, "merge", {NodeStatus.ACTIVE})
         if survivor.id == self._id:
             raise BusinessRuleError("a node cannot be merged into itself")
@@ -302,6 +342,14 @@ class GraphNode(AggregateRoot):
             )
         if survivor.status is not NodeStatus.ACTIVE:
             raise BusinessRuleError("the survivor of a merge must be active")
+        if descendant_depth < 0:
+            raise InvalidValueError("descendant depth cannot be negative")
+        if descendant_depth + 1 > MAX_MERGE_DEPTH:
+            raise BusinessRuleError(
+                f"this merge would put a node {descendant_depth + 1} merges away from its "
+                f"canonical node (at most {MAX_MERGE_DEPTH}); merge the nodes at the end of the "
+                "chain directly, or unmerge part of it first"
+            )
         now = clock.now()
         record = MergeRecord(
             sequence=len(self._merges) + 1,

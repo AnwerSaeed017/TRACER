@@ -1,6 +1,7 @@
 """The entity registry against real PostgreSQL: identity, aliases, merges, tenants, races."""
 
 import asyncio
+from itertools import pairwise
 from uuid import uuid4
 
 import pytest
@@ -264,10 +265,29 @@ async def test_aliases_are_candidates_never_identity(
     b, created = await register_supplier(registry, tenant, PORTAL_9, aliases=("Acme  ltd",))
     assert created  # the shared name did not make it the same entity
 
-    candidates = await registry.find_by_alias(tenant, "acme LTD")
-    assert sorted(str(n.id) for n in candidates) == sorted([a, b])  # ambiguity preserved
-    assert await registry.find_by_alias(tenant, "Unknown Corp") == []
-    assert await registry.find_by_alias(tenant, "...") == []
+    found = await registry.find_by_alias(tenant, "acme LTD")
+    assert sorted(str(c.node.id) for c in found.candidates) == sorted([a, b])  # ambiguity kept
+    assert found.complete
+    assert found.unique is None
+    for unknown in ("Unknown Corp", "..."):
+        nothing = await registry.find_by_alias(tenant, unknown)
+        assert (nothing.candidates, nothing.complete) == ((), True)
+
+
+async def test_a_partial_alias_page_never_claims_a_unique_match(
+    registry: EntityRegistry, tenant: TenantId
+) -> None:
+    expected = {(await register_supplier(registry, tenant, aliases=("Acme",)))[0] for _ in range(3)}
+
+    first = await registry.find_by_alias(tenant, "acme", limit=1)
+    assert (first.has_more, first.complete, first.unique) == (True, False, None)
+
+    seen, page = {str(first.candidates[0].node.id)}, first
+    while page.has_more:
+        page = await registry.find_by_alias(tenant, "acme", limit=1, after=page.next_after)
+        seen |= {str(c.node.id) for c in page.candidates}
+    assert seen == expected
+    assert page.unique is None  # the last page alone is not every candidate
 
 
 # ------------------------------------------------------------------------- merges
@@ -294,7 +314,10 @@ async def test_merge_is_audited_followed_by_lookups_and_reversible(
     found = await registry.find_by_identifier(tenant, "SUPPLIER", PORTAL_9)
     assert found is not None
     assert found.id == keep.id
-    assert [n.id for n in await registry.find_by_alias(tenant, "acme")] == [keep.id]  # deduped
+    by_alias = await registry.find_by_alias(tenant, "acme")
+    assert by_alias.unique is not None
+    assert by_alias.unique.id == keep.id  # two spellings, one canonical node
+    assert by_alias.candidates[0].matched_node_ids == {dup.id, keep.id}  # provenance kept
     stored = await registry.get(tenant, dup.id)
     assert stored.identifiers == {PORTAL_9}  # identity stays with the merged node
     [record] = stored.merges
@@ -358,6 +381,28 @@ async def test_opposite_concurrent_merges_cannot_form_a_cycle(
     assert canonical_a.id == (await registry.canonical(tenant, b.id)).id
 
 
+async def test_merge_depth_counts_the_whole_tree_and_is_bounded(
+    registry: EntityRegistry, tenant: TenantId, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A small limit keeps the test fast; the rule is the same at 32.
+    for module in ("application.entity_registry", "domain.nodes"):
+        monkeypatch.setattr(f"tracer.modules.knowledge.{module}.MAX_MERGE_DEPTH", 2)
+    nodes = [
+        (await registry.register(tenant, type_key="SUPPLIER", display_name=n, properties={})).node
+        for n in "ABCD"
+    ]
+    for node, survivor in pairwise(nodes[:3]):  # A -> B -> C
+        await registry.merge(
+            tenant, node.id, into=survivor.id, by=REVIEWER, reason="same", evidence_ids=[]
+        )
+    assert (await registry.canonical(tenant, nodes[0].id)).id == nodes[2].id
+
+    with pytest.raises(BusinessRuleError, match="3 merges away"):
+        await registry.merge(
+            tenant, nodes[2].id, into=nodes[3].id, by=REVIEWER, reason="same", evidence_ids=[]
+        )
+
+
 async def test_merge_requires_the_same_type(registry: EntityRegistry, tenant: TenantId) -> None:
     supplier = await registry.register(tenant, type_key="SUPPLIER", display_name="A", properties={})
     carrier = await registry.register(tenant, type_key="CARRIER", display_name="A", properties={})
@@ -388,7 +433,7 @@ async def test_every_lookup_is_tenant_scoped(
     with pytest.raises(NotFoundError):
         await registry.get(other, mine.id)
     assert await registry.find_by_identifier(other, "SUPPLIER", SAP_1) is None
-    assert await registry.find_by_alias(other, "acme") == []
+    assert (await registry.find_by_alias(other, "acme")).candidates == ()
     with pytest.raises(NotFoundError):
         await registry.merge(
             tenant, mine.id, into=theirs.id, by=REVIEWER, reason="x", evidence_ids=[]

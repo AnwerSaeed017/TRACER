@@ -1,5 +1,12 @@
-"""What the graph use cases need from storage. Adapters implement these."""
+"""What the graph use cases need from storage. Adapters implement these.
 
+Three kinds of read, kept apart so a lookup never loads more than it needs:
+- *matching*: which node ids carry an identifier or alias (ids only);
+- *identity*: where those ids point (``merged_into`` only), asked for many ids at once;
+- *aggregates*: whole nodes, loaded in one batch once the ids are known.
+"""
+
+from collections.abc import Collection
 from types import TracebackType
 from typing import Protocol, Self
 
@@ -23,12 +30,34 @@ class GraphNodeRepository(Protocol):
         ``lock`` holds its row until the transaction ends (used by merges)."""
         ...
 
-    async def node_for_identifier(
-        self, tenant_id: TenantId, type_key: str, identifier: ExternalIdentifier
-    ) -> GraphNodeId | None: ...
+    async def get_many(
+        self, tenant_id: TenantId, node_ids: Collection[GraphNodeId]
+    ) -> dict[GraphNodeId, GraphNode]:
+        """Whole nodes for these ids, in a fixed number of queries. Unknown ids are absent."""
+        ...
 
-    async def nodes_for_alias(self, tenant_id: TenantId, normalized: str) -> list[GraphNodeId]:
-        """Every node carrying this alias: several is a normal, ambiguous answer."""
+    async def merge_targets(
+        self, tenant_id: TenantId, node_ids: Collection[GraphNodeId]
+    ) -> dict[GraphNodeId, GraphNodeId | None]:
+        """Each node's ``merged_into`` (None when canonical), in one query. Unknown ids are
+        absent."""
+        ...
+
+    async def descendant_depth(self, tenant_id: TenantId, node_id: GraphNodeId, limit: int) -> int:
+        """The longest chain of nodes merged into ``node_id`` (0 if none). Stops counting once
+        it passes ``limit``, so corrupt data (a cycle) cannot make it run forever."""
+        ...
+
+    async def nodes_for_identifiers(
+        self, tenant_id: TenantId, type_key: str, identifiers: Collection[ExternalIdentifier]
+    ) -> dict[ExternalIdentifier, GraphNodeId]:
+        """The node each known identifier names. Unknown identifiers are absent."""
+        ...
+
+    async def nodes_for_alias(
+        self, tenant_id: TenantId, normalized: str, *, after: GraphNodeId | None, limit: int
+    ) -> list[GraphNodeId]:
+        """Nodes carrying this alias, ordered by id, starting after ``after`` (keyset)."""
         ...
 
     async def add(self, node: GraphNode) -> None:

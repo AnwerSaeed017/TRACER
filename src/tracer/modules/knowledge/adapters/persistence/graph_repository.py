@@ -9,16 +9,20 @@ with ``INSERT ... ON CONFLICT DO NOTHING RETURNING``. A key that comes back miss
 someone else's, and a concurrent writer of the same key waits for the first to commit and then
 sees the conflict. ``update`` runs its version-checked UPDATE first; that locks the node row, so
 comparing the stored link rows with the aggregate afterwards cannot race another writer.
+
+Reads come in three sizes (see graph_ports): ids only, merge pointers for many ids in one query,
+and whole nodes in one batch (one node query + three link queries, however many nodes).
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import CursorResult, func, literal, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from tracer.modules.knowledge.adapters.persistence.graph_models import (
     GraphNodeAliasRecord,
@@ -63,30 +67,100 @@ class SqlAlchemyGraphNodeRepository:
         if lock:
             statement = statement.with_for_update()
         record = await self._session.scalar(statement)
-        return None if record is None else await self._load(record)
+        if record is None:
+            return None
+        links = await self._links_for(record.tenant_id, [record.id])
+        return _to_domain(record, links[record.id])
 
-    async def node_for_identifier(
-        self, tenant_id: TenantId, type_key: str, identifier: ExternalIdentifier
-    ) -> GraphNodeId | None:
-        node_id = await self._session.scalar(
-            select(GraphNodeIdentifierRecord.node_id).where(
-                GraphNodeIdentifierRecord.tenant_id == tenant_id.value,
-                GraphNodeIdentifierRecord.source_system == identifier.source_system,
-                GraphNodeIdentifierRecord.type_key == type_key,
-                GraphNodeIdentifierRecord.external_key == identifier.external_key,
+    async def get_many(
+        self, tenant_id: TenantId, node_ids: Collection[GraphNodeId]
+    ) -> dict[GraphNodeId, GraphNode]:
+        if not node_ids:
+            return {}
+        records = (
+            await self._session.scalars(
+                select(GraphNodeRecord).where(
+                    GraphNodeRecord.tenant_id == tenant_id.value,
+                    GraphNodeRecord.id.in_([i.value for i in node_ids]),
+                )
+            )
+        ).all()
+        links = await self._links_for(tenant_id.value, [r.id for r in records])
+        return {GraphNodeId(r.id): _to_domain(r, links[r.id]) for r in records}
+
+    async def merge_targets(
+        self, tenant_id: TenantId, node_ids: Collection[GraphNodeId]
+    ) -> dict[GraphNodeId, GraphNodeId | None]:
+        if not node_ids:
+            return {}
+        rows = await self._session.execute(
+            select(GraphNodeRecord.id, GraphNodeRecord.merged_into).where(
+                GraphNodeRecord.tenant_id == tenant_id.value,
+                GraphNodeRecord.id.in_([i.value for i in node_ids]),
             )
         )
-        return None if node_id is None else GraphNodeId(node_id)
+        return {
+            GraphNodeId(node_id): None if target is None else GraphNodeId(target)
+            for node_id, target in rows
+        }
 
-    async def nodes_for_alias(self, tenant_id: TenantId, normalized: str) -> list[GraphNodeId]:
-        rows = await self._session.scalars(
-            select(GraphNodeAliasRecord.node_id)
+    async def descendant_depth(self, tenant_id: TenantId, node_id: GraphNodeId, limit: int) -> int:
+        # A recursive walk down merged_into inside the database: only max(depth) comes back, so a
+        # wide tree costs no extra round trips. The depth bound in the recursive term ends the
+        # walk even on corrupt (cyclic) data; every step is tenant-filtered.
+        root = (
+            select(GraphNodeRecord.id, literal(0).label("depth"))
             .where(
-                GraphNodeAliasRecord.tenant_id == tenant_id.value,
-                GraphNodeAliasRecord.normalized == normalized,
+                GraphNodeRecord.tenant_id == tenant_id.value,
+                GraphNodeRecord.id == node_id.value,
             )
-            .distinct()
+            .cte("merge_tree", recursive=True)
+        )
+        child = aliased(GraphNodeRecord)
+        tree = root.union_all(
+            select(child.id, (root.c.depth + 1).label("depth")).where(
+                child.tenant_id == tenant_id.value,
+                child.merged_into == root.c.id,
+                root.c.depth <= limit,
+            )
+        )
+        depth = await self._session.scalar(select(func.max(tree.c.depth)))
+        return int(depth or 0)
+
+    async def nodes_for_identifiers(
+        self, tenant_id: TenantId, type_key: str, identifiers: Collection[ExternalIdentifier]
+    ) -> dict[ExternalIdentifier, GraphNodeId]:
+        if not identifiers:
+            return {}
+        rows = await self._session.execute(
+            select(
+                GraphNodeIdentifierRecord.source_system,
+                GraphNodeIdentifierRecord.external_key,
+                GraphNodeIdentifierRecord.node_id,
+            ).where(
+                GraphNodeIdentifierRecord.tenant_id == tenant_id.value,
+                GraphNodeIdentifierRecord.type_key == type_key,
+                tuple_(
+                    GraphNodeIdentifierRecord.source_system,
+                    GraphNodeIdentifierRecord.external_key,
+                ).in_([(i.source_system, i.external_key) for i in identifiers]),
+            )
+        )
+        return {ExternalIdentifier(s, k): GraphNodeId(n) for s, k, n in rows}
+
+    async def nodes_for_alias(
+        self, tenant_id: TenantId, normalized: str, *, after: GraphNodeId | None, limit: int
+    ) -> list[GraphNodeId]:
+        statement = select(GraphNodeAliasRecord.node_id).where(
+            GraphNodeAliasRecord.tenant_id == tenant_id.value,
+            GraphNodeAliasRecord.normalized == normalized,
+        )
+        if after is not None:
+            statement = statement.where(GraphNodeAliasRecord.node_id > after.value)
+        rows = await self._session.scalars(
+            statement.group_by(GraphNodeAliasRecord.node_id)  # two spellings, one node
             .order_by(GraphNodeAliasRecord.node_id)
+            .limit(limit)
         )
         return [GraphNodeId(node_id) for node_id in rows]
 
@@ -121,7 +195,7 @@ class SqlAlchemyGraphNodeRepository:
         if cast(CursorResult[Any], result).rowcount != 1:
             raise ConcurrencyConflictError(node.AGGREGATE_TYPE, str(node.id), expected_version)
 
-        stored = await self._load_links(node.tenant_id.value, node.id.value)
+        stored = (await self._links_for(node.tenant_id.value, [node.id.value]))[node.id.value]
         await self._insert_identifiers(node, node.identifiers - stored.identifiers)
         self._session.add_all(_alias_rows(node, node.aliases - stored.aliases))
         stored_merges = {m.sequence: m for m in stored.merges}
@@ -195,51 +269,47 @@ class SqlAlchemyGraphNodeRepository:
         )
         self._track(node)
 
-    async def _load(self, record: GraphNodeRecord) -> GraphNode:
-        links = await self._load_links(record.tenant_id, record.id)
-        return GraphNode(
-            node_id=GraphNodeId(record.id),
-            tenant_id=TenantId(record.tenant_id),
-            type_key=record.type_key,
-            display_name=record.display_name,
-            properties=record.properties,
-            validated_under=OntologyPackageId(record.validated_under),
-            status=NodeStatus(record.status),
-            merged_into=None if record.merged_into is None else GraphNodeId(record.merged_into),
-            identifiers=links.identifiers,
-            aliases=links.aliases,
-            merges=links.merges,
-            created_at=record.created_at,
-            version=record.version,
-        )
-
-    async def _load_links(self, tenant_id: UUID, node_id: UUID) -> "_Links":
-        identifiers = await self._session.execute(
-            select(
-                GraphNodeIdentifierRecord.source_system, GraphNodeIdentifierRecord.external_key
-            ).where(
-                GraphNodeIdentifierRecord.tenant_id == tenant_id,
-                GraphNodeIdentifierRecord.node_id == node_id,
+    async def _links_for(self, tenant_id: UUID, node_ids: list[UUID]) -> dict[UUID, "_Links"]:
+        """Identifiers, aliases and merge records of several nodes: three queries in all."""
+        identifiers: dict[UUID, set[ExternalIdentifier]] = {i: set() for i in node_ids}
+        aliases: dict[UUID, set[Alias]] = {i: set() for i in node_ids}
+        merges: dict[UUID, list[MergeRecord]] = {i: [] for i in node_ids}
+        if node_ids:
+            for node_id, system, key in await self._session.execute(
+                select(
+                    GraphNodeIdentifierRecord.node_id,
+                    GraphNodeIdentifierRecord.source_system,
+                    GraphNodeIdentifierRecord.external_key,
+                ).where(
+                    GraphNodeIdentifierRecord.tenant_id == tenant_id,
+                    GraphNodeIdentifierRecord.node_id.in_(node_ids),
+                )
+            ):
+                identifiers[node_id].add(ExternalIdentifier(system, key))
+            for node_id, text in await self._session.execute(
+                select(GraphNodeAliasRecord.node_id, GraphNodeAliasRecord.alias).where(
+                    GraphNodeAliasRecord.tenant_id == tenant_id,
+                    GraphNodeAliasRecord.node_id.in_(node_ids),
+                )
+            ):
+                aliases[node_id].add(Alias(text))
+            for row in await self._session.scalars(
+                select(GraphNodeMergeRecord)
+                .where(
+                    GraphNodeMergeRecord.tenant_id == tenant_id,
+                    GraphNodeMergeRecord.node_id.in_(node_ids),
+                )
+                .order_by(GraphNodeMergeRecord.node_id, GraphNodeMergeRecord.sequence)
+            ):
+                merges[row.node_id].append(_merge_from_row(row))
+        return {
+            i: _Links(
+                identifiers=frozenset(identifiers[i]),
+                aliases=frozenset(aliases[i]),
+                merges=tuple(merges[i]),
             )
-        )
-        aliases = await self._session.scalars(
-            select(GraphNodeAliasRecord.alias).where(
-                GraphNodeAliasRecord.tenant_id == tenant_id, GraphNodeAliasRecord.node_id == node_id
-            )
-        )
-        merges = await self._session.scalars(
-            select(GraphNodeMergeRecord)
-            .where(
-                GraphNodeMergeRecord.tenant_id == tenant_id,
-                GraphNodeMergeRecord.node_id == node_id,
-            )
-            .order_by(GraphNodeMergeRecord.sequence)
-        )
-        return _Links(
-            identifiers=frozenset(ExternalIdentifier(s, k) for s, k in identifiers),
-            aliases=frozenset(Alias(text) for text in aliases),
-            merges=tuple(_merge_from_row(row) for row in merges),
-        )
+            for i in node_ids
+        }
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -266,6 +336,24 @@ def _node_columns(node: GraphNode, version: int) -> dict[str, Any]:
         "created_at": node.created_at,
         "version": version,
     }
+
+
+def _to_domain(record: GraphNodeRecord, links: _Links) -> GraphNode:
+    return GraphNode(
+        node_id=GraphNodeId(record.id),
+        tenant_id=TenantId(record.tenant_id),
+        type_key=record.type_key,
+        display_name=record.display_name,
+        properties=record.properties,
+        validated_under=OntologyPackageId(record.validated_under),
+        status=NodeStatus(record.status),
+        merged_into=None if record.merged_into is None else GraphNodeId(record.merged_into),
+        identifiers=links.identifiers,
+        aliases=links.aliases,
+        merges=links.merges,
+        created_at=record.created_at,
+        version=record.version,
+    )
 
 
 def _alias_rows(node: GraphNode, aliases: Iterable[Alias]) -> list[GraphNodeAliasRecord]:

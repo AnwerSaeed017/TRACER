@@ -21,8 +21,11 @@ from tracer.shared.identifiers import EntityId, EvidenceId, UserId
 SOURCE_SYSTEM: Final = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,59}$")
 MAX_EXTERNAL_KEY_LENGTH: Final = 128
 MAX_ALIAS_LENGTH: Final = 300
+# NFKC and case folding can lengthen text (one "ß" becomes "ss";
+# one Arabic ligature becomes 18 characters), so the stored comparison form has its own bound.
+MAX_NORMALIZED_ALIAS_LENGTH: Final = 300
 MAX_REASON_LENGTH: Final = 1000
-_PUNCTUATION_OR_SPACE: Final = re.compile(r"[\W_]+", re.UNICODE)
+_WORD_CATEGORIES: Final = frozenset("LNM")  # Unicode major categories: letter, number, mark
 
 
 class GraphNodeId(EntityId):
@@ -64,9 +67,23 @@ class ExternalIdentifier:
 
 def normalize_alias(text: str) -> str:
     """Comparison form of a name: Unicode-normalised, case-folded, punctuation and spacing
-    collapsed. "ACME Ltd." and "acme  ltd" compare equal; they are still only *candidates*."""
+    collapsed. "ACME Ltd." and "acme  ltd" compare equal; they are still only *candidates*.
+
+    This is a stored contract, not a helper: the result is persisted and looked up, so changing
+    it (or the Unicode data it depends on; Python 3.12 ships Unicode 15.0.0) would silently stop
+    old aliases from matching. A change needs a migration that re-normalises every stored alias;
+    tests pin the current behaviour and the Unicode version.
+
+    Rules: NFKC, then case folding; letters (L*), digits (N*) and combining marks (M*) are kept;
+    every other character (punctuation, symbols, spaces) separates words; runs of separators
+    collapse to one space. Marks are kept because in many scripts they are letters (Devanagari
+    and Thai vowel signs, Arabic harakat): dropping them would split words and make different
+    names collide. Accents are not stripped either ("Müller" is not "Muller"): looser matching
+    is entity resolution (M3.5), not normalisation.
+    """
     folded = unicodedata.normalize("NFKC", text).casefold()
-    return " ".join(_PUNCTUATION_OR_SPACE.sub(" ", folded).split())
+    kept = "".join(c if unicodedata.category(c)[0] in _WORD_CATEGORIES else " " for c in folded)
+    return " ".join(kept.split())
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,8 +94,13 @@ class Alias:
     def __post_init__(self) -> None:
         text = require_text(self.text, "alias", max_length=MAX_ALIAS_LENGTH)
         normalized = normalize_alias(text)
-        if not normalized:
+        if not any(unicodedata.category(c)[0] in "LN" for c in normalized):
             raise InvalidValueError("an alias needs at least one letter or digit")
+        if len(normalized) > MAX_NORMALIZED_ALIAS_LENGTH:
+            raise InvalidValueError(
+                f"alias is too long once normalised for comparison "
+                f"(at most {MAX_NORMALIZED_ALIAS_LENGTH} characters)"
+            )
         object.__setattr__(self, "text", text)
         object.__setattr__(self, "normalized", normalized)
 

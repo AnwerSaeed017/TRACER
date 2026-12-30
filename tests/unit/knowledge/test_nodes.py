@@ -206,7 +206,12 @@ class TestMerge:
         evidence = EvidenceId.new()
 
         duplicate.merge_into(
-            survivor, by=USER, reason="same tax id", evidence_ids=[evidence], clock=clock
+            survivor,
+            by=USER,
+            reason="same tax id",
+            evidence_ids=[evidence],
+            descendant_depth=0,
+            clock=clock,
         )
 
         assert (duplicate.status, duplicate.merged_into) == (NodeStatus.MERGED, survivor.id)
@@ -222,23 +227,35 @@ class TestMerge:
 
     def test_a_merged_node_refuses_further_changes(self, clock: FrozenClock) -> None:
         duplicate, survivor = self.pair(clock)
-        duplicate.merge_into(survivor, by=USER, reason="same", evidence_ids=[], clock=clock)
+        duplicate.merge_into(
+            survivor, by=USER, reason="same", evidence_ids=[], descendant_depth=0, clock=clock
+        )
         with pytest.raises(InvalidTransitionError, match="it is merged"):
             duplicate.add_alias(Alias("Other"), clock)
         with pytest.raises(InvalidTransitionError):
-            duplicate.merge_into(survivor, by=USER, reason="again", evidence_ids=[], clock=clock)
+            duplicate.merge_into(
+                survivor, by=USER, reason="again", evidence_ids=[], descendant_depth=0, clock=clock
+            )
 
     def test_merge_rules(self, clock: FrozenClock) -> None:
         duplicate, survivor = self.pair(clock)
         carrier = committed(supplier(clock, type_key="CARRIER", properties={}))
         with pytest.raises(BusinessRuleError, match="into itself"):
-            duplicate.merge_into(duplicate, by=USER, reason="x", evidence_ids=[], clock=clock)
+            duplicate.merge_into(
+                duplicate, by=USER, reason="x", evidence_ids=[], descendant_depth=0, clock=clock
+            )
         with pytest.raises(BusinessRuleError, match="same type"):
-            duplicate.merge_into(carrier, by=USER, reason="x", evidence_ids=[], clock=clock)
+            duplicate.merge_into(
+                carrier, by=USER, reason="x", evidence_ids=[], descendant_depth=0, clock=clock
+            )
         third = supplier(clock, identifiers=[])
-        survivor.merge_into(third, by=USER, reason="x", evidence_ids=[], clock=clock)
+        survivor.merge_into(
+            third, by=USER, reason="x", evidence_ids=[], descendant_depth=0, clock=clock
+        )
         with pytest.raises(BusinessRuleError, match="must be active"):
-            duplicate.merge_into(survivor, by=USER, reason="x", evidence_ids=[], clock=clock)
+            duplicate.merge_into(
+                survivor, by=USER, reason="x", evidence_ids=[], descendant_depth=0, clock=clock
+            )
         assert duplicate.status is NodeStatus.ACTIVE
         assert duplicate.pending_events == ()
 
@@ -248,11 +265,15 @@ class TestMerge:
         other_ontology = ResolvedOntology([CORE, published(tenant_content(other_tenant))])
         foreign = supplier(clock, tenant_id=other_tenant, ontology=other_ontology)
         with pytest.raises(BusinessRuleError, match="different tenants"):
-            duplicate.merge_into(foreign, by=USER, reason="x", evidence_ids=[], clock=clock)
+            duplicate.merge_into(
+                foreign, by=USER, reason="x", evidence_ids=[], descendant_depth=0, clock=clock
+            )
 
     def test_unmerge_reverses_and_keeps_history(self, clock: FrozenClock) -> None:
         duplicate, survivor = self.pair(clock)
-        duplicate.merge_into(survivor, by=USER, reason="same", evidence_ids=[], clock=clock)
+        duplicate.merge_into(
+            survivor, by=USER, reason="same", evidence_ids=[], descendant_depth=0, clock=clock
+        )
         clock.advance(timedelta(hours=1))
         reviewer = UserId.new()
 
@@ -264,7 +285,9 @@ class TestMerge:
         assert (record.reversed_by, record.reversed_at) == (reviewer, T0 + timedelta(hours=1))
         assert [type(e) for e in duplicate.pending_events] == [NodeMerged, NodeUnmerged]
 
-        duplicate.merge_into(survivor, by=USER, reason="re-merged", evidence_ids=[], clock=clock)
+        duplicate.merge_into(
+            survivor, by=USER, reason="re-merged", evidence_ids=[], descendant_depth=0, clock=clock
+        )
         assert [m.sequence for m in duplicate.merges] == [1, 2]
 
     def test_an_active_node_cannot_be_unmerged(self, clock: FrozenClock) -> None:

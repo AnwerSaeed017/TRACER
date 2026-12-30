@@ -1,5 +1,6 @@
 """Identity value objects: external identifiers, aliases, merge records."""
 
+import unicodedata
 from datetime import datetime, timedelta
 
 import pytest
@@ -102,3 +103,65 @@ class TestMergeRecord:
             self.record(reason=" ")
         with pytest.raises(InvalidValueError):
             self.record(merged_at=datetime(2026, 11, 5, 9, 0))  # noqa: DTZ001  # naive on purpose
+
+
+class TestAliasBounds:
+    """Normalising can lengthen text; the stored comparison form is bounded on its own."""
+
+    @pytest.mark.parametrize(
+        ("character", "expands_to"),
+        [
+            ("\N{LATIN SMALL LETTER SHARP S}", 2),
+            ("\N{LATIN SMALL LIGATURE FFI}", 3),
+            ("\N{SQUARE APAATO}", 4),
+            ("\N{ARABIC LIGATURE SALLALLAHOU ALAYHE WASALLAM}", 18),
+        ],
+    )
+    def test_expansion_past_the_bound_is_a_validation_error(
+        self, character: str, expands_to: int
+    ) -> None:
+        assert len(normalize_alias(character)) == expands_to
+        with pytest.raises(InvalidValueError, match="too long once normalised"):
+            Alias(character * 300)  # raw length is allowed; its comparison form is not
+
+    def test_exact_boundaries(self) -> None:
+        assert len(Alias("a" * 300).normalized) == 300
+        sharp_s = "\N{LATIN SMALL LETTER SHARP S}"
+        assert len(Alias(sharp_s * 150).normalized) == 300  # 150 characters -> exactly 300
+        with pytest.raises(InvalidValueError, match="too long once normalised"):
+            Alias(sharp_s * 151)
+        with pytest.raises(InvalidValueError):
+            Alias("a" * 301)  # raw bound still applies
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("M\N{LATIN SMALL LETTER U WITH DIAERESIS}ller GmbH", "müller gmbh"),
+            ("Soci\N{LATIN SMALL LETTER E WITH ACUTE}té Générale", "société générale"),
+            ("株式会社トヨタ", "株式会社トヨタ"),
+            ("Acme\N{NO-BREAK SPACE}Components", "acme components"),
+        ],
+    )
+    def test_ordinary_unicode_names(self, text: str, expected: str) -> None:
+        assert Alias(text).normalized == expected
+
+
+class TestNormalizationContract:
+    """Stored aliases are looked up by this exact function. If one of these fails, existing rows
+    no longer match what new lookups compute: write a re-normalisation migration first."""
+
+    def test_unicode_data_version_is_pinned(self) -> None:
+        assert unicodedata.unidata_version == "15.0.0"
+
+    @pytest.mark.parametrize(
+        ("text", "stored_form"),
+        [
+            ("ACME Ltd.", "acme ltd"),
+            ("Acme-Components_GmbH & Co. KG", "acme components gmbh co kg"),
+            ("\N{FULLWIDTH LATIN CAPITAL LETTER A}cme", "acme"),
+            ("Stra\N{LATIN SMALL LETTER SHARP S}e 12", "strasse 12"),
+            ("\N{LATIN CAPITAL LETTER I WITH DOT ABOVE}stanbul", "i̇stanbul"),
+        ],
+    )
+    def test_golden_outputs(self, text: str, stored_form: str) -> None:
+        assert normalize_alias(text) == stored_form

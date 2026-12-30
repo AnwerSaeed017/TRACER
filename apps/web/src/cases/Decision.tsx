@@ -23,7 +23,7 @@ export function Decision({ data, me, onChanged }: Props) {
   const plan = data.plan;
   const mayPlan = me.role !== "viewer";
   const mayApprove = me.role === "approver" || me.role === "admin";
-  const working = data.run === "queued" || data.run === "running";
+  const working = !data.closure && data.needs === null;
 
   let content: ReactNode;
   if (data.closure) {
@@ -38,7 +38,7 @@ export function Decision({ data, me, onChanged }: Props) {
       </>
     );
   } else if (working) {
-    const next = data.steps.at(-1)?.result ?? "assess";
+    const next = plan?.status === "approved" ? "execute" : (data.steps.at(-1)?.result ?? "assess");
     content = (
       <>
         <h2>{STEPS[next] ?? "Working on it"}</h2>
@@ -123,6 +123,10 @@ export function Decision({ data, me, onChanged }: Props) {
       <>
         <h2>No action needed</h2>
         <p>Nothing has to be moved, bought or announced. Close the case if you agree.</p>
+        {mayApprove && (
+          <ReasonForm label="Close the case" ask="Note for the record" busy={busy !== null}
+            onSend={(reason) => post("accept-impact", { reason })} />
+        )}
       </>
     );
   }
@@ -139,7 +143,7 @@ export function Decision({ data, me, onChanged }: Props) {
         <div className="closing">
           <ReasonForm label="Not a disruption for us" ask="Why not?" busy={busy !== null}
             onSend={(reason) => post("dismiss", { reason })} />
-          {mayApprove && (
+          {mayApprove && data.needs !== "closing" && (
             <ReasonForm label="Accept the consequences" ask="Why is that acceptable?" busy={busy !== null}
               onSend={(reason) => post("accept-impact", { reason })} />
           )}

@@ -36,7 +36,7 @@ from tracer.modules.ingestion.application.intake import DisruptionReportCommand,
 from tracer.modules.ingestion.domain.report import ExternalReferences
 from tracer.modules.ingestion.domain.source_document import Channel
 from tracer.modules.orchestration.application.runner import RunStatus
-from tracer.modules.orchestration.application.views import money
+from tracer.modules.orchestration.application.views import money, plain
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
 from tracer.modules.supply_chain.domain.values import OPEN_STATUSES, CaseStatus
 from tracer.platform.messaging.envelope import MessageContext
@@ -239,6 +239,8 @@ def _needs(
         return "attention" if execution["result"] == "needs_attention" else "new_plan"
     if plan is PlanStatus.VALIDATED:
         return "decision"
+    if plan is PlanStatus.APPROVED:
+        return None  # approved a moment ago; the worker is about to start
     return "new_plan" if plan is PlanStatus.REJECTED else "closing"
 
 
@@ -325,7 +327,7 @@ async def _plan(
         valid_until=until,
         expired=until is not None and container.clock.now() > until,
         policy_version=plan.content.policy_version,
-        violations=list(plan.violations),
+        violations=[plain(v) for v in plan.violations],
         status_reason=plan.status_reason,
         approvals=[
             ApprovalOut(by=names.get(a.approved_by, "unknown"), at=a.approved_at) for a in given

@@ -61,6 +61,7 @@ from tracer.modules.orchestration.application.views import (
     money_from,
     option_view,
     outcome_view,
+    plain,
     situation_view,
 )
 from tracer.modules.reasoning.domain.abduction import diagnose
@@ -165,16 +166,12 @@ class CaseWorkflow:
             return Step.END
         situation = await self._s.situations.build(case)
         baseline = do_nothing(situation.network, situation.disruption, _scenarios(situation))
-        attributions = attribute(situation.network, situation.disruption)
         await self._note_disruption(case, situation)
         await self._s.cases.investigate(tenant, case_id, _affected(situation, baseline))
         await self._s.analyses.save(
             tenant,
             case_id,
-            {
-                "situation": situation_view(situation),
-                "impact": outcome_view(baseline.likely, attributions),
-            },
+            _impact(situation, baseline),
         )
         return Step.INVESTIGATE
 
@@ -305,8 +302,11 @@ class CaseWorkflow:
         await self._s.analyses.save(
             tenant,
             case_id,
-            {
-                "situation": situation_view(situation),
+            _impact(
+                situation,
+                do_nothing(situation.network, situation.disruption, _scenarios(situation)),
+            )
+            | {
                 "options": {
                     "computed_at": self._s.clock.now().isoformat(),
                     "limits": limits_view(limits),
@@ -496,10 +496,8 @@ class CaseWorkflow:
         analysis = await self._s.analyses.read(tenant, case_id)
         proposal, execution = analysis["proposal"], analysis["execution"]
         done = execution["result"] == ExecutionResult.COMPLETED
-        summary = (
-            f"{proposal['strategy'].replace('_', ' ')} plan "
-            f"{'carried out' if done else 'could not be carried out'}: "
-            + "; ".join(a["description"] for a in proposal["actions"])
+        summary = f"{'Carried out' if done else 'Could not be carried out'}: " + "; ".join(
+            a["description"] for a in proposal["actions"]
         )
         entity_ids = frozenset(n["id"] for n in analysis["situation"]["named"]) | {
             f[1] for f in proposal["flows"]
@@ -525,10 +523,15 @@ class CaseWorkflow:
         if not done:
             return Step.DECIDE  # a person decides what to try next
         if case.status is CaseStatus.INVESTIGATING and plan is not None and plan.approval:
+            count = len(plan.content.actions)
+            text = (
+                f"The approved plan was carried out: {count} action{'s' if count != 1 else ''}, "
+                f"{amount_text(plan.content.estimated_cost)}."
+            )
             await self._s.cases.resolve(
                 tenant,
                 case_id,
-                CaseResolution(ResolutionOutcome.RECOVERED, summary[:2000], plan.id),
+                CaseResolution(ResolutionOutcome.RECOVERED, text, plan.id),
                 by=plan.approval.approved_by,
             )
         return Step.END
@@ -539,6 +542,15 @@ class CaseWorkflow:
 
 def _scenarios(situation: Situation) -> tuple[Scenario, ...]:
     return tuple(Scenario(*s) for s in situation.policy.scenarios)
+
+
+def _impact(situation: Situation, baseline: Option) -> dict[str, Any]:
+    """Always saved together: the page and the explanation read both."""
+    attributions = attribute(situation.network, situation.disruption)
+    return {
+        "situation": situation_view(situation),
+        "impact": outcome_view(baseline.likely, attributions),
+    }
 
 
 def _affected(situation: Situation, baseline: Option) -> AffectedEntities:
@@ -558,12 +570,15 @@ def _affected(situation: Situation, baseline: Option) -> AffectedEntities:
 def _recheck(
     situation: Situation, stored: Mapping[str, Any], limits: Limits
 ) -> tuple[Option, tuple[str, ...]]:
-    """A stored option, derived again from today's data, with every rule it now breaks."""
+    """A stored option, derived again from today's data, with every reason not to use it now."""
     strategy, flows, expedited = flows_from(stored)
     scenarios = _scenarios(situation)
     option = assess(situation.network, situation.disruption, scenarios, strategy, flows, expedited)
     baseline = do_nothing(situation.network, situation.disruption, scenarios)
-    return option, check(option, baseline, limits)
+    problems = [plain(p) for p in check(option, baseline, limits)]
+    if baseline.dominates(option):
+        problems.append("doing nothing is now at least as good")
+    return option, tuple(dict.fromkeys(problems))
 
 
 def _rationale(option: Option, baseline: Option) -> str:

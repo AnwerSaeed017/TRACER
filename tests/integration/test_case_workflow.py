@@ -1,6 +1,7 @@
 """A disruption from the first email to a carried-out plan, on a real database, against the
 ERP/WMS simulator. Only the clock, the network and the waiting are replaced."""
 
+import re
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -143,7 +144,10 @@ async def test_changed_data_sends_an_approved_plan_back_to_planning(world: World
     await world.approve(case)
     analysis = await world.analysis(case)
     assert await world.operations() == []
-    assert "data changed after the approval" in analysis["options"]["because"]
+    because = analysis["options"]["because"]
+    assert because.startswith("the data changed after the approval: ")
+    assert "LOT-A2" in because  # a name, not a rule code or an internal id
+    assert not re.search(r"[A-Z]+_[A-Z]+:|[0-9a-f]{8}-", because)
     assert analysis["proposal"]["fingerprint"] != before
     assert await world.status(case) is RunStatus.WAITING
 
@@ -195,3 +199,25 @@ async def test_a_failed_supplier_stops_only_what_has_not_left_it(world: World) -
     assert any("SHIP-501" in a and "under way" in a for a in situation["assumptions"])
     assert await world.status(case) is RunStatus.WAITING  # the note approved nothing
     assert await world.operations() == []
+
+
+async def test_planning_again_also_renews_the_impact(world: World) -> None:
+    case = await world.email(*CONGESTION)
+    assert (await world.analysis(case))["impact"]["late_orders"] == 2
+    entities, relations = rows(T0)
+    plenty = [
+        r if r.source[1] != "LOT-A1" or r.type_key != "LOT_OF"
+        else type(r)(type_key=r.type_key, source=r.source, target=r.target,
+                     attributes={"quantity": {"amount": "500", "unit": "EACH"}})
+        for r in relations
+    ]  # fmt: skip
+    await world.container.master_data.run(
+        world.tenant, source_system=SOURCE_SYSTEM, entities=entities, relations=plenty,
+        evidence=EvidenceId.new(),
+    )  # fmt: skip
+    await world.approve(case)
+    analysis = await world.analysis(case)
+    assert await world.operations() == []
+    # The page and the explanation must describe the same world as the new options.
+    [nothing] = [o for o in analysis["options"]["items"] if o["strategy"] == "do_nothing"]
+    assert analysis["impact"]["late_orders"] == nothing["likely"]["late_orders"] == 0

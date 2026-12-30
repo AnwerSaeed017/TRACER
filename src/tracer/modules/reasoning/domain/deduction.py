@@ -146,7 +146,14 @@ def evaluate(
     sites = {s.id: s for s in network.sites}
     shipments = {s.id: s for s in network.shipments}
     offers = {(o.supplier_id, o.product_id): o for o in network.offers}
+    labels = {lot.id: lot.label for lot in network.lots}
+    labels |= {s.id: s.label for s in network.shipments}
+    labels |= {o.supplier_id: o.label for o in network.offers}
     violations: list[str] = []
+
+    def label(source_id: str) -> str:
+        return labels.get(source_id, "a source that is no longer available")
+
     spend = Money(ZERO, network.currency)
     used: dict[tuple[SourceKind, str, str], Decimal] = defaultdict(lambda: ZERO)
     served: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
@@ -155,14 +162,18 @@ def evaluate(
     for shipment_id in sorted(expedited):
         shipment = shipments.get(shipment_id)
         if shipment is None or shipment.expedite_cost is None:
-            violations.append(f"EXPEDITE_POSSIBLE: shipment {shipment_id} cannot be expedited")
+            violations.append(f"EXPEDITE_POSSIBLE: {label(shipment_id)} cannot be expedited")
         else:
             spend = spend + shipment.expedite_cost
 
     for flow in flows:
         order = orders.get(flow.order_id)
         if order is None or flow.product_id not in order.needs:
-            violations.append(f"DEMAND_EXISTS: nobody ordered {flow.product_id} ({flow.order_id})")
+            violations.append(
+                "DEMAND_EXISTS: "
+                + (f"{order.label} does not need" if order else "an order no longer waits for")
+                + " all the goods planned for it"
+            )
             continue
         if flow.quantity <= ZERO:
             violations.append(f"POSITIVE_QUANTITY: {flow.quantity} for {order.label}")
@@ -172,7 +183,9 @@ def evaluate(
         if flow.source is SourceKind.LOT:
             lot = lots.get(flow.source_id)
             if lot is None or lot.product_id != flow.product_id:
-                violations.append(f"SOURCE_EXISTS: no lot {flow.source_id} of {flow.product_id}")
+                violations.append(
+                    f"SOURCE_EXISTS: {label(flow.source_id)} cannot serve {order.label}"
+                )
                 continue
             if lot.id in disruption.unusable_lots:
                 violations.append(f"QUALITY_HOLD: {lot.label} must not be used")
@@ -188,7 +201,9 @@ def evaluate(
         elif flow.source is SourceKind.SHIPMENT:
             shipment = shipments.get(flow.source_id)
             if shipment is None:
-                violations.append(f"SOURCE_EXISTS: no shipment {flow.source_id}")
+                violations.append(
+                    f"SOURCE_EXISTS: {label(flow.source_id)} cannot serve {order.label}"
+                )
                 continue
             if (
                 order.site_id is not None
@@ -201,7 +216,7 @@ def evaluate(
         else:
             offer = offers.get((flow.source_id, flow.product_id))
             if offer is None or offer.supplier_id in disruption.unavailable_suppliers:
-                violations.append(f"SOURCE_EXISTS: {flow.source_id} cannot supply this now")
+                violations.append(f"SOURCE_EXISTS: {label(flow.source_id)} cannot supply this now")
                 continue
             spend = spend + offer.unit_price * flow.quantity
             at = network.now + timedelta(days=offer.lead_time_days)
@@ -212,7 +227,7 @@ def evaluate(
     for (kind, source, product), quantity in used.items():
         if quantity > capacity.get((kind, source, product), ZERO):
             violations.append(
-                f"CONSERVATION: {quantity} taken from {kind} {source}, "
+                f"CONSERVATION: {quantity} taken from {label(source)}, "
                 f"which has {capacity.get((kind, source, product), ZERO)}"
             )
     for offer in network.offers:

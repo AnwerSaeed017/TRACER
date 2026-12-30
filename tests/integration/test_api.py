@@ -89,11 +89,13 @@ async def test_a_case_from_report_to_recovery(api: Api) -> None:
         approver, "POST", f"{path}/approve", json={"fingerprint": seen["plan"]["fingerprint"]}
     )
     assert approved["plan"]["approvals"][0]["by"] == "Amir"
+    assert approved["needs"] is None  # it is about to run: "close the case" would be wrong
     await api.world.settle()
 
     done = await api.call(planner, "GET", path)
     assert done["status"] == "resolved"
     assert done["closure"]["outcome"] == "recovered"
+    assert done["closure"]["text"].startswith("The approved plan was carried out:")
     assert {a["status"] for a in done["attempts"]} == {"committed"}
     assert [s["step"] for s in done["steps"]][-1] == "learn"
     assert (await api.call(planner, "GET", "/api/v1/cases"))["items"] == []

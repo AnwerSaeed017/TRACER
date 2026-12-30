@@ -32,6 +32,12 @@ def money_from(data: Mapping[str, str]) -> Money:
     return Money.of(data["amount"], data["currency"])
 
 
+def plain(problem: str) -> str:
+    """A rule violation for people: "MAX_SPEND: 9 is more than 5" without the rule's code."""
+    code, _, text = problem.partition(": ")
+    return text if text and code.isupper() else problem
+
+
 def amount_text(value: Money) -> str:
     """For sentences: "3,000 USD", "12.50 USD"."""
     return f"{value.amount:,.2f}".removesuffix(".00") + f" {value.currency}"

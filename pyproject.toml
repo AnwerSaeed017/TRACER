@@ -110,6 +110,7 @@ type = "independence"
 modules = [
     "tracer.modules.ingestion",
     "tracer.modules.knowledge",
+    "tracer.modules.reasoning",
     "tracer.modules.supply_chain",
     "tracer.modules.decisioning",
     "tracer.modules.execution",
@@ -129,4 +130,7 @@ forbidden_modules = [
     "alembic",
     "asyncpg",
     "uvicorn",
+    "ortools",
+    "langgraph",
+    "httpx2",
 ]

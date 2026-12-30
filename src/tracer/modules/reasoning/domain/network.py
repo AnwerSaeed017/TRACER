@@ -1,0 +1,154 @@
+"""The slice of the supply network one disruption can touch, as plain facts.
+
+A ``Network`` is a snapshot: what we hold, what is on its way, what customers need and by when,
+what else could be bought. It is built from the knowledge graph elsewhere; here it is only data.
+Everything is in one currency and, per product, one unit (the builder converts or refuses).
+
+``Disruption`` is kept apart from the network on purpose: the same network with another
+disruption (none, or a longer one) *is* the counterfactual question.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from decimal import Decimal
+from enum import StrEnum
+
+from tracer.shared.errors import InvalidValueError
+from tracer.shared.guards import require_utc
+from tracer.shared.money import Money
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Site:
+    id: str
+    label: str
+    # Moving one unit from here to any other site.
+    transfer_cost_per_unit: Money | None = None  # None: stock here cannot be moved
+    transfer_days: int = 0
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Lot:
+    id: str
+    label: str
+    product_id: str
+    site_id: str
+    quantity: Decimal
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Reservation:
+    """Part of a lot already promised to an order."""
+
+    lot_id: str
+    order_id: str
+    quantity: Decimal
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class InboundShipment:
+    id: str
+    label: str
+    site_id: str | None
+    arrives_at: datetime  # before counting the disruption
+    carries: Mapping[str, Decimal]  # product -> quantity
+    expedite_cost: Money | None = None  # None: cannot be expedited
+    expedite_days_saved: int = 0
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Order:
+    id: str
+    label: str
+    customer: str
+    site_id: str | None
+    due_at: datetime
+    needs: Mapping[str, Decimal]  # product -> quantity
+    penalty_per_day: Money
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Offer:
+    """A supplier that could deliver more of a product."""
+
+    supplier_id: str
+    label: str
+    product_id: str
+    unit_price: Money
+    lead_time_days: int
+    available: Decimal
+    minimum_order: Decimal = Decimal(0)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Network:
+    now: datetime
+    currency: str
+    products: Mapping[str, str]  # product -> label
+    units: Mapping[str, str]  # product -> unit code
+    sites: tuple[Site, ...] = ()
+    lots: tuple[Lot, ...] = ()
+    reservations: tuple[Reservation, ...] = ()
+    shipments: tuple[InboundShipment, ...] = ()
+    orders: tuple[Order, ...] = ()
+    offers: tuple[Offer, ...] = ()
+    horizon_days: int = 60  # "never delivered" counts as this many days late
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "now", require_utc(self.now, "now"))
+        amounts = [
+            *(o.penalty_per_day for o in self.orders),
+            *(o.unit_price for o in self.offers),
+            *(s.expedite_cost for s in self.shipments if s.expedite_cost),
+            *(s.transfer_cost_per_unit for s in self.sites if s.transfer_cost_per_unit),
+        ]
+        if any(a.currency != self.currency for a in amounts):
+            raise InvalidValueError(f"every amount in a network must be in {self.currency}")
+
+
+@dataclass(frozen=True, slots=True)
+class Disruption:
+    """What went wrong, as changes to the network."""
+
+    delay_days: Mapping[str, int] = field(default_factory=dict)  # shipment -> days
+    unusable_lots: frozenset[str] = frozenset()  # quality hold
+    unavailable_suppliers: frozenset[str] = frozenset()
+
+    def later(self, days: int) -> "Disruption":
+        """The same disruption, lasting ``days`` longer."""
+        return Disruption(
+            {shipment: max(0, d + days) for shipment, d in self.delay_days.items()},
+            self.unusable_lots,
+            self.unavailable_suppliers,
+        )
+
+
+NO_DISRUPTION = Disruption()
+
+
+class SourceKind(StrEnum):
+    LOT = "lot"
+    SHIPMENT = "shipment"
+    OFFER = "offer"
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Flow:
+    """``quantity`` of a product for an order, out of one source."""
+
+    order_id: str
+    product_id: str
+    source: SourceKind
+    source_id: str  # lot, shipment or supplier
+    quantity: Decimal
+
+
+def arrival(
+    network: Network, disruption: Disruption, shipment: InboundShipment, *, expedited: bool
+) -> datetime:
+    """Expediting cannot deliver earlier than now, nor earlier than planned."""
+    delayed = shipment.arrives_at + timedelta(days=disruption.delay_days.get(shipment.id, 0))
+    if expedited:
+        delayed = max(shipment.arrives_at, delayed - timedelta(days=shipment.expedite_days_saved))
+    return max(network.now, delayed)

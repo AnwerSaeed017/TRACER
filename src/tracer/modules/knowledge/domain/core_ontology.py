@@ -20,9 +20,9 @@ Shape of the supply chain it describes:
 ``ALLOCATION`` is a reified n-ary fact (order + lot + quantity) instead of a hyperedge.
 ``FACILITY`` is abstract: only its subtypes have instances.
 
-Version 2 (compatible: additions only) adds ``DISRUPTION`` / ``AFFECTS`` and the optional
-attributes planning needs: what lateness costs, what an expedite or a transfer costs and saves,
-and what a supplier can still deliver.
+Version 2 (compatible: additions only) adds ``DISRUPTION`` / ``AFFECTS``, ``FULFILLED_FROM`` and
+the optional attributes planning needs: what lateness costs, what an expedite or a transfer
+costs and saves, and what a supplier can still deliver.
 """
 
 from decimal import Decimal
@@ -145,6 +145,11 @@ _COUNT = _a(
     exclusive_minimum=True,
 )
 
+
+def _optional_count(name: str) -> AttributeDefinition:
+    return _a(name, AttributeType.QUANTITY, dimension=Dimension.COUNT, minimum=_ZERO)
+
+
 _RELATIONS: Final = (
     RelationTypeDefinition(
         "SUPPLIES",
@@ -154,12 +159,8 @@ _RELATIONS: Final = (
         attributes=(
             _a("lead_time_days", AttributeType.INTEGER, minimum=_ZERO),
             _a("unit_price", AttributeType.MONEY),
-            _a(
-                "available_quantity",
-                AttributeType.QUANTITY,
-                dimension=Dimension.COUNT,
-                minimum=_ZERO,
-            ),
+            _optional_count("available_quantity"),
+            _optional_count("minimum_order"),
         ),
     ),
     RelationTypeDefinition("SENT_BY", "sent by", frozenset({"SHIPMENT"}), frozenset({"SUPPLIER"})),
@@ -190,7 +191,7 @@ _RELATIONS: Final = (
         "lot of",
         frozenset({"INVENTORY_LOT"}),
         frozenset({"PRODUCT"}),
-        attributes=(_COUNT,),
+        attributes=(_COUNT, _optional_count("safety_stock")),
     ),
     RelationTypeDefinition(
         "STORED_AT", "stored at", frozenset({"INVENTORY_LOT"}), frozenset({"WAREHOUSE"})
@@ -211,6 +212,13 @@ _RELATIONS: Final = (
         frozenset({"FACILITY"}),
         frozenset({"FACILITY"}),
         description="Business hierarchy between sites (instance level, not type inheritance).",
+    ),
+    RelationTypeDefinition(
+        "FULFILLED_FROM",
+        "fulfilled from",
+        frozenset({"CUSTOMER_ORDER"}),
+        frozenset({"WAREHOUSE"}),
+        description="The site that ships the order; stock elsewhere needs a transfer first.",
     ),
     RelationTypeDefinition(
         "AFFECTS",

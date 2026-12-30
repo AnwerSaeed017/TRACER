@@ -1,7 +1,7 @@
 /** The API client and the shapes it returns (src/tracer/entrypoints/http/schemas). */
 
 export type Amount = { amount: string; currency: string };
-export type Need = "decision" | "attention" | "new_plan" | "closing" | "help";
+export type Need = "decision" | "attention" | "new_plan" | "closing" | "help" | "by_hand";
 
 export type CaseSummary = {
   id: string;
@@ -97,7 +97,7 @@ export type Analysis = {
     rejected_because: string | null;
     sources: Record<string, { text: string; source: string; untrusted: boolean }>;
   };
-  execution?: { result: "completed" | "reversed" | "needs_attention"; problem: string | null } | null;
+  execution?: { result: "completed" | "reversed" | "needs_attention" | "by_hand"; problem: string | null } | null;
 };
 
 export type Plan = {
@@ -132,6 +132,7 @@ export type Case = CaseSummary & {
   steps: { step: string; started_at: string; milliseconds: number; result: string; failed: boolean }[];
   plan: Plan | null;
   attempts: Attempt[];
+  connected: boolean;
   analysis: Analysis;
 };
 

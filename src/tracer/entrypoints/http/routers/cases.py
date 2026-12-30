@@ -181,6 +181,11 @@ async def accept_impact(
     )
 
 
+@router.post("/cases/{case_id}/done", summary="The plan was carried out by hand")
+async def confirm_done(case_id: UUID, container: ContainerDep, by: PrincipalDep) -> CaseOut:
+    return await _decide(container, by, case_id, lambda c: container.decisions.confirm_done(by, c))
+
+
 @router.post("/cases/{case_id}/retry", summary="Continue a case that stopped")
 async def retry(case_id: UUID, container: ContainerDep, by: PrincipalDep) -> CaseOut:
     return await _decide(container, by, case_id, lambda c: container.decisions.retry(by, c))
@@ -235,8 +240,10 @@ def _needs(
     if run is not RunStatus.WAITING:
         return None  # still being worked on
     execution = analysis.get("execution")
-    if execution:
-        return "attention" if execution["result"] == "needs_attention" else "new_plan"
+    if execution and execution["result"] != "completed":
+        return {"needs_attention": "attention", "by_hand": "by_hand"}.get(
+            execution["result"], "new_plan"
+        )
     if plan is PlanStatus.VALIDATED:
         return "decision"
     if plan is PlanStatus.APPROVED:
@@ -286,6 +293,7 @@ async def _detail(container: Container, by: Principal, case_id: DisruptionCaseId
             for a in attempts
             if plan and a.plan_fingerprint == plan.fingerprint
         ],
+        connected=container.executor.connected(by.tenant_id),
         analysis=analysis,
     )
 

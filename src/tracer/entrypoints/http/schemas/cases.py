@@ -86,6 +86,7 @@ class CaseOut(CaseSummaryOut):
     steps: list[StepOut]
     plan: PlanOut | None
     attempts: list[AttemptOut]
+    connected: bool  # False: no ERP, an approved plan is carried out by hand
     analysis: dict[str, Any]  # the sections of orchestration's views
 
 

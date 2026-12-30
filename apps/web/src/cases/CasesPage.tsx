@@ -11,6 +11,7 @@ const NEEDS: Record<Need, string> = {
   attention: "Check an action that failed",
   new_plan: "Plan again",
   closing: "Close the case",
+  by_hand: "Carry the plan out",
   help: "Restart: a step keeps failing",
 };
 

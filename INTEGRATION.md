@@ -116,7 +116,11 @@ with the planner role can use *Report* in the web app.
 
 ## 4. Carrying out approved plans
 
-You build a small service (or a flow in your middleware) with three calls, and tell TRACER where it
+**Start without this.** As long as no system is connected, an approved plan is a list of what to enter
+in your ERP. The goods are reserved in TRACER meanwhile, and the case closes when somebody confirms that
+everything is done. So a trial needs nothing but an export and a mailbox.
+
+**Then connect.** You build a small service (or a flow in your middleware) with three calls, and tell TRACER where it
 is with the `CONNECTORS` setting: one address for `erp`, one for `wms`; they may be the same service.
 
 | Call | Answer |

@@ -47,6 +47,10 @@ class ExternalSystem(Protocol):
     """An ERP or WMS. ``submit`` with a key it has already applied changes nothing and answers
     with the first reference; everything the executor does relies on that."""
 
+    def connected(self, tenant_id: TenantId) -> bool:
+        """False: this tenant has no system TRACER can write to; people do it by hand."""
+        ...
+
     async def submit(
         self,
         tenant_id: TenantId,
@@ -106,6 +110,7 @@ class ExecutionResult(StrEnum):
     COMPLETED = "completed"
     REVERSED = "reversed"  # it failed, and everything already done was undone
     NEEDS_ATTENTION = "needs_attention"  # partly done or unknown: a person must decide
+    BY_HAND = "by_hand"  # nothing is connected: people carry it out and confirm
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +132,9 @@ class PlanExecutor:
         self._systems = systems
         self._clock = clock
         self._sleep = sleep
+
+    def connected(self, tenant_id: TenantId) -> bool:
+        return self._systems.connected(tenant_id)
 
     async def attempts(
         self, tenant_id: TenantId, plan_id: RecoveryPlanId

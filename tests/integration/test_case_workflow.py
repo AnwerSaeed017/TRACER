@@ -355,3 +355,26 @@ async def test_nothing_is_bought_from_a_supplier_another_case_knows_has_failed(
     await world.load_company()
     later = await world.email(CONGESTION[0], "Congestion at PORT-KHI, delayed by 30 days.")
     assert "SUP-003" not in str((await world.analysis(later))["options"])
+
+
+async def test_without_a_connected_erp_people_carry_the_plan_out(world: World) -> None:
+    world.container.executor.connected = lambda tenant_id: False  # type: ignore[method-assign]
+    decisions = world.container.decisions
+    case = await world.email(*CONGESTION)
+    with pytest.raises(BusinessRuleError, match="no plan that is being carried out by hand"):
+        await decisions.confirm_done(world.planner, case.id)
+    await world.approve(case)
+    assert (await world.analysis(case))["execution"]["result"] == "by_hand"
+    assert await world.status(case) is RunStatus.WAITING
+    assert await world.operations() == []
+    holds = SupplyHolds(SqlAlchemyHoldStore(world.container.session_factory), world.container.clock)
+    held = await holds.of_other_cases(world.tenant, DisruptionCaseId.new(), data_as_of=None)
+    assert held  # nobody else plans with these goods meanwhile
+
+    await decisions.confirm_done(world.planner, case.id)
+    await world.settle()
+    resolved = await world.container.cases.get(world.tenant, case.id)
+    assert resolved.status is CaseStatus.RESOLVED
+    [episode] = await world.container.memory.episodes(world.tenant)
+    assert episode.succeeded
+    assert held == await holds.of_other_cases(world.tenant, DisruptionCaseId.new(), data_as_of=None)

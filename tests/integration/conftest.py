@@ -114,7 +114,7 @@ async def migrated(alembic_config: Config, engine: AsyncEngine) -> None:
 
 # Every table the application writes. Each test that uses `sessions` starts from empty tables.
 APPLICATION_TABLES = (
-    "workflow_runs, workflow_steps, case_analyses, model_calls, "
+    "workflow_runs, workflow_steps, case_analyses, model_calls, data_imports, "
     "execution_attempts, recovery_plans, supply_holds, episodes, passages, "
     "tenant_policies, api_tokens, tenants, "
     "outbox_events, processed_events, disruption_cases, inbox_messages, source_documents, "

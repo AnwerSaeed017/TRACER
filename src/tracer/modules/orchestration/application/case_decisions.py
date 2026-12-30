@@ -103,6 +103,12 @@ class CaseDecisions:
         await self._cases.resolve(by.tenant_id, case_id, resolution, by=by.user_id)
         await self._plans.withdraw(by.tenant_id, case_id, "the impact was accepted")
 
+    async def confirm_done(self, by: Principal, case_id: DisruptionCaseId) -> None:
+        """A person carried the approved plan out, because no ERP is connected."""
+        by.require(Role.PLANNER)
+        await self._workflow.confirm_done(by.tenant_id, case_id)
+        await self._runs.wake(by.tenant_id, case_id)
+
     async def retry(self, by: Principal, case_id: DisruptionCaseId) -> None:
         """Continue a case that stopped: a system is back, or a failed step was fixed."""
         by.require(Role.PLANNER)

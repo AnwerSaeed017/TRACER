@@ -48,6 +48,9 @@ class HttpConnector:
         self._client = client
         self._endpoints = endpoints
 
+    def connected(self, tenant_id: TenantId) -> bool:
+        return any(tenant == tenant_id for tenant, _ in self._endpoints)
+
     async def submit(
         self,
         tenant_id: TenantId,

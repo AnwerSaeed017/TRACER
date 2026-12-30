@@ -347,7 +347,9 @@ class CaseWorkflow:
         actions = actions_for(option, situation)
         if not actions:  # nothing is late and nothing needs doing: a person may close the case
             await self._s.plans.withdraw(case.tenant_id, case.id, "no action is needed any more")
-            await self._s.analyses.save(case.tenant_id, case.id, {"proposal": None})
+            await self._s.analyses.save(
+                case.tenant_id, case.id, {"proposal": None, "execution": None}
+            )
             return
         if len(actions) > MAX_ACTIONS:
             raise BusinessRuleError(f"this plan needs {len(actions)} actions; split the case")
@@ -430,8 +432,11 @@ class CaseWorkflow:
         plan = await self._s.plans.for_case(tenant, case_id)
         if not case.is_open:
             attempts = await self._s.executor.attempts(tenant, plan.id) if plan else ()
-            if not any(a.status is AttemptStatus.COMMITTED for a in attempts):
-                await self._s.holds.release(tenant, case_id)  # else the goods are really used
+            execution = (await self._s.analyses.read(tenant, case_id)).get("execution") or {}
+            if execution.get("result") != ExecutionResult.BY_HAND and not any(
+                a.status is AttemptStatus.COMMITTED for a in attempts
+            ):
+                await self._s.holds.release(tenant, case_id)  # else the goods may really be used
             if case.status is CaseStatus.DISMISSED:  # a false alarm must not reach other cases
                 await self._s.analyses.save(tenant, case_id, {"finding": None})
             return Step.END
@@ -450,6 +455,8 @@ class CaseWorkflow:
         proposal = analysis.get("proposal")
         if proposal is None or proposal["fingerprint"] != plan.fingerprint:
             return Step.PLAN, "the approved plan's details were not found"
+        if not self._s.executor.connected(tenant):
+            return await self._by_hand(case, plan, analysis)
         attempts = await self._s.executor.attempts(tenant, plan.id)
         if not any(a.plan_fingerprint == plan.fingerprint for a in attempts):
             # Nothing sent yet: the world may have moved since the plan was made.
@@ -478,6 +485,32 @@ class CaseWorkflow:
         if report.result is ExecutionResult.NEEDS_ATTENTION:
             return Step.DECIDE, None
         return Step.LEARN, None
+
+    async def _by_hand(
+        self, case: DisruptionCase, plan: RecoveryPlan, analysis: Mapping[str, Any]
+    ) -> tuple[Step, str | None]:
+        """No ERP is connected: reserve the goods, show the actions as a list, and wait until a
+        person says they are done (``CaseDecisions.confirm_done``)."""
+        execution = analysis.get("execution")
+        if execution is None:
+            problem = await self._reserve(case, plan, analysis["proposal"])
+            if problem is not None:
+                return Step.PLAN, problem
+            execution = {
+                "result": ExecutionResult.BY_HAND.value,
+                "problem": None,
+                "at": self._s.clock.now().isoformat(),
+            }
+            await self._s.analyses.save(case.tenant_id, case.id, {"execution": execution})
+        done = execution["result"] == ExecutionResult.COMPLETED
+        return (Step.LEARN if done else Step.DECIDE), None
+
+    async def confirm_done(self, tenant: TenantId, case_id: DisruptionCaseId) -> None:
+        execution = (await self._s.analyses.read(tenant, case_id)).get("execution") or {}
+        if execution.get("result") != ExecutionResult.BY_HAND:
+            raise BusinessRuleError("this case has no plan that is being carried out by hand")
+        done = execution | {"result": ExecutionResult.COMPLETED.value}
+        await self._s.analyses.save(tenant, case_id, {"execution": done})
 
     async def _reserve(
         self, case: DisruptionCase, plan: RecoveryPlan, proposal: Mapping[str, Any]

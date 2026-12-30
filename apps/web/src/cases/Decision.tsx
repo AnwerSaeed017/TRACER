@@ -67,6 +67,20 @@ export function Decision({ data, me, onChanged }: Props) {
         </p>
       </>
     );
+  } else if (data.needs === "by_hand") {
+    content = (
+      <>
+        <h2>Carry the plan out</h2>
+        <p>The plan is approved and its goods are reserved here. No ERP is connected, so please enter this there:</p>
+        <Actions plan={plan} data={data} />
+        {mayPlan && (
+          <button className="primary" disabled={busy !== null} onClick={() => post("done")}>
+            Everything is done
+          </button>
+        )}
+        <p className="hint">If something cannot be done, plan again under the options with new limits.</p>
+      </>
+    );
   } else if (data.needs === "decision" && plan) {
     content = (
       <>
@@ -88,7 +102,7 @@ export function Decision({ data, me, onChanged }: Props) {
             disabled={busy !== null}
             onClick={() => post("approve", { fingerprint: plan.fingerprint })}
           >
-            Approve and carry out
+            {data.connected ? "Approve and carry out" : "Approve"}
           </button>
         ) : (
           <p className="hint">You cannot approve this plan: {plan.approval_note}.</p>

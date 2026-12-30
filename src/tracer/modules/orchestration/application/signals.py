@@ -39,11 +39,15 @@ class KeywordSignalReader:
         for passage in passages:
             for sentence in _SENTENCE.findall(passage.text):
                 for signal, words in _WORDS:
-                    if hit := words.search(sentence):
+                    if hits := list(words.finditer(sentence)):
                         found.append(
                             Observation(
                                 signal=signal,
-                                present=not _NEGATED.search(sentence[: hit.start()]),
+                                # One denied mention denies the sentence: "The union denied
+                                # rumours of a strike".
+                                present=not any(
+                                    _NEGATED.search(sentence[: hit.start()]) for hit in hits
+                                ),
                                 evidence_id=str(passage.document_id),
                                 quote=sentence.strip(),
                             )

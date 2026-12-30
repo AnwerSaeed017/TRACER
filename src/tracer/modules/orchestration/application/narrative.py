@@ -14,6 +14,14 @@ from tracer.modules.retrieval.domain.context import CompiledContext
 
 _NUMBER: Final = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _CITATION: Final = re.compile(r"\[[FP]\d+\]")
+# Written-out numbers are numbers too. Not "one": it is mostly a pronoun.
+_SPELLED: Final = {
+    "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
+    "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14",
+    "fifteen": "15", "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19",
+    "twenty": "20",
+}  # fmt: skip
+_WORD: Final = re.compile(rf"\b(?:{'|'.join(_SPELLED)})\b", re.IGNORECASE)
 MAX_WORDS: Final = 220
 
 
@@ -53,7 +61,7 @@ def _numbers(text: str) -> set[str]:
         whole, _, fraction = number.partition(".")
         fraction = fraction.rstrip("0")
         found.add(f"{int(whole)}.{fraction}" if fraction else str(int(whole)))
-    return found
+    return found | {_SPELLED[w.lower()] for w in _WORD.findall(text)}
 
 
 async def explain(

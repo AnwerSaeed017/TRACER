@@ -28,6 +28,15 @@ def money(value: Money) -> Json:
     return {"amount": f"{value.amount:.2f}", "currency": value.currency}
 
 
+def money_from(data: Mapping[str, str]) -> Money:
+    return Money.of(data["amount"], data["currency"])
+
+
+def amount_text(value: Money) -> str:
+    """For sentences: "3,000 USD", "12.50 USD"."""
+    return f"{value.amount:,.2f}".removesuffix(".00") + f" {value.currency}"
+
+
 def outcome_view(outcome: Outcome, attributions: Sequence[Attribution] = ()) -> Json:
     why = {a.order_id: a for a in attributions}
     return {
@@ -104,7 +113,7 @@ def limits_view(limits: Limits) -> Json:
 def limits_from(data: Mapping[str, Any]) -> Limits:
     spend = data["max_spend"]
     return Limits(
-        max_spend=None if spend is None else Money.of(spend["amount"], spend["currency"]),
+        max_spend=None if spend is None else money_from(spend),
         excluded_suppliers=frozenset(data["excluded_suppliers"]),
         protected_orders=frozenset(data["protected_orders"]),
     )
@@ -121,7 +130,12 @@ def situation_view(situation: Situation) -> Json:
             {"id": str(n.id), "type": n.type_key, "label": n.display_name} for n in situation.named
         ],
         "shipments": [
-            {"id": s.id, "label": s.label, "delay_days": delays[s.id]}
+            {
+                "id": s.id,
+                "label": s.label,
+                "arrives_at": s.arrives_at.isoformat(),  # before the delay
+                "delay_days": delays[s.id],
+            }
             for s in network.shipments
             if s.id in delays
         ],

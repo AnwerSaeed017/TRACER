@@ -53,10 +53,12 @@ from tracer.modules.orchestration.application.situation import (
     SituationBuilder,
 )
 from tracer.modules.orchestration.application.views import (
+    amount_text,
     diagnosis_view,
     flows_from,
     limits_from,
     limits_view,
+    money_from,
     option_view,
     outcome_view,
     situation_view,
@@ -566,15 +568,14 @@ def _recheck(
 
 def _rationale(option: Option, baseline: Option) -> str:
     late, before = len(option.likely.late_orders), len(baseline.likely.late_orders)
+    expected, worst = amount_text(baseline.expected_total), amount_text(baseline.worst_total)
     if option.strategy is Strategy.DO_NOTHING:
-        return (
-            f"No intervention pays off: {before} orders are late, "
-            f"expected cost {baseline.expected_total}."
-        )
+        return f"No intervention pays off: {before} orders are late, expected cost {expected}."
     return (
-        f"Late orders: {late} instead of {before}. Expected total cost {option.expected_total} "
-        f"instead of {baseline.expected_total}; in the worst scenario {option.worst_total} "
-        f"instead of {baseline.worst_total}. Spend now: {option.spend}."
+        f"Late orders: {late} instead of {before}. "
+        f"Expected total cost {amount_text(option.expected_total)} instead of {expected}; "
+        f"in the worst scenario {amount_text(option.worst_total)} instead of {worst}. "
+        f"Spend now: {amount_text(option.spend)}."
     )
 
 
@@ -594,7 +595,7 @@ def _facts(analysis: Mapping[str, Any]) -> list[ContextItem]:
     penalty = impact["penalty"]
     fact(
         f"If nobody acts, {impact['late_orders']} of {len(impact['orders'])} orders are late, "
-        f"costing {penalty['amount']} {penalty['currency']}.",
+        f"costing {amount_text(money_from(penalty))}.",
         "deduction",
     )
     for order in [o for o in impact["orders"] if o["late_days"]][:5]:
@@ -619,9 +620,10 @@ def _facts(analysis: Mapping[str, Any]) -> list[ContextItem]:
         fact(
             f"Proposed ({chosen['strategy'].replace('_', ' ')}): "
             + "; ".join(a["description"] for a in chosen["actions"][:8])
-            + f". Spend now {chosen['spend']['amount']} {chosen['spend']['currency']}, "
+            + f". Spend now {amount_text(money_from(chosen['spend']))}, "
             f"{chosen['likely']['late_orders']} orders late, expected total cost "
-            f"{chosen['expected_total']['amount']}, worst case {chosen['worst_total']['amount']}.",
+            f"{amount_text(money_from(chosen['expected_total']))}, "
+            f"worst case {amount_text(money_from(chosen['worst_total']))}.",
             "planner",
         )
     for note in situation["assumptions"]:

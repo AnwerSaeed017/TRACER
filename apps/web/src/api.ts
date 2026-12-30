@@ -1,0 +1,256 @@
+/** The API client and the shapes it returns (src/tracer/entrypoints/http/schemas). */
+
+export type Amount = { amount: string; currency: string };
+export type Need = "decision" | "attention" | "new_plan" | "closing" | "help";
+
+export type CaseSummary = {
+  id: string;
+  kind: string;
+  summary: string;
+  status: "detected" | "investigating" | "resolved" | "dismissed";
+  detected_at: string;
+  run: "queued" | "running" | "waiting" | "done" | "failed" | null;
+  late_orders: number | null;
+  penalty: Amount | null;
+  proposal: string | null;
+  needs: Need | null;
+};
+
+export type OrderOutcome = {
+  id: string;
+  label: string;
+  customer: string;
+  due_at: string;
+  complete_at: string | null;
+  late_days: number;
+  penalty: Amount;
+  because: string[];
+  without_disruption: number | null;
+};
+
+export type Outcome = { late_orders: number; penalty: Amount; orders: OrderOutcome[] };
+
+export type Option = {
+  strategy: string;
+  recommended: boolean;
+  spend: Amount;
+  expected_total: Amount;
+  worst_total: Amount;
+  proven_optimal: boolean;
+  likely: Outcome;
+  scenarios: { name: string; percent: number; late_orders: number; total: Amount }[];
+  actions: { kind: string; description: string }[];
+};
+
+type Seen = { signal: string; present: boolean; evidence_id: string; quote: string };
+export type Hypothesis = {
+  cause: string;
+  label: string;
+  strength: "strong" | "moderate" | "weak";
+  supported_by: Seen[];
+  weakened_by: Seen[];
+};
+
+export type Limits = {
+  max_spend: Amount | null;
+  excluded_suppliers: string[];
+  protected_orders: string[];
+};
+
+/** Sections appear one after the other while the case is being worked on. */
+export type Analysis = {
+  situation?: {
+    data_as_of: string | null;
+    assumptions: string[];
+    gaps: string[];
+    named: { id: string; type: string; label: string }[];
+    shipments: { id: string; label: string; arrives_at: string; delay_days: number }[];
+    stock_on_hold: string[];
+    suppliers: { id: string; label: string }[];
+  };
+  impact?: Outcome;
+  diagnosis?: {
+    verdict: string;
+    next_question: string | null;
+    read_by: "model" | "keywords";
+    hypotheses: Hypothesis[];
+  };
+  evidence?: { document_id: string; source: string; title: string; received_at: string }[];
+  similar?: {
+    case_id: string;
+    summary: string;
+    succeeded: boolean;
+    happened_at: string;
+    because: string[];
+  }[];
+  options?: { computed_at: string; because: string | null; limits: Limits; items: Option[] };
+  proposal?: (Option & { fingerprint: string }) | null;
+  explanation?: {
+    text: string;
+    written_by: string;
+    rejected_because: string | null;
+    sources: Record<string, { text: string; source: string; untrusted: boolean }>;
+  };
+  execution?: { result: "completed" | "reversed" | "needs_attention"; problem: string | null } | null;
+};
+
+export type Plan = {
+  revision: number;
+  status: "proposed" | "validated" | "approved" | "rejected" | "withdrawn";
+  fingerprint: string;
+  rationale: string;
+  cost: Amount;
+  valid_until: string | null;
+  expired: boolean;
+  policy_version: number;
+  status_reason: string | null;
+  violations: string[];
+  approvals: { by: string; at: string }[];
+  approvals_needed: number | null;
+  approval_note: string | null;
+};
+
+export type Attempt = {
+  action_index: number;
+  target: string;
+  status: "pending" | "executing" | "committed" | "failed" | "compensated" | "outcome_unknown";
+  tries: number;
+  reference: string | null;
+  problem: string | null;
+};
+
+export type Case = CaseSummary & {
+  evidence_ids: string[];
+  closure: { at: string; by: string; outcome: string; text: string } | null;
+  run_error: string | null;
+  steps: { step: string; started_at: string; milliseconds: number; result: string; failed: boolean }[];
+  plan: Plan | null;
+  attempts: Attempt[];
+  analysis: Analysis;
+};
+
+export type Me = { name: string; role: "viewer" | "planner" | "approver" | "admin"; tenant: string };
+
+export type Node = { id: string; type: string; label: string; keys: string[] };
+export type Edge = {
+  id: string;
+  relation: string;
+  source: string;
+  target: string;
+  status: string;
+  confidence: string | null;
+  properties: Record<string, unknown>;
+  valid_from: string | null;
+  valid_to: string | null;
+  recorded_from: string;
+  evidence: string[];
+};
+export type Neighbourhood = {
+  center: Node & { properties: Record<string, unknown>; aliases: string[] };
+  nodes: Node[];
+  edges: Edge[];
+  truncated: boolean;
+};
+export type Ontology = {
+  packages: string[];
+  entity_types: { key: string; name: string; abstract: boolean }[];
+  relation_types: { key: string; name: string; description: string }[];
+};
+export type SourceDocument = {
+  title: string;
+  text: string;
+  source: string;
+  channel: string;
+  received_at: string;
+};
+export type Policy = {
+  version: number;
+  changed_at: string | null;
+  changed_by: string | null;
+  settings: {
+    currency: string;
+    scenarios: [string, number, number][];
+    assumed_delay_days: Record<string, number>;
+    default_penalty_per_day: string;
+    horizon_days: number;
+    approval_limits: Record<string, string | null>;
+    dual_approval_above: string | null;
+    plan_valid_hours: number;
+  };
+};
+export type Insights = {
+  plans_finished: number;
+  plans_carried_out: number;
+  late_orders_avoided: number;
+  recent: { case_id: string; summary: string; succeeded: boolean; happened_at: string }[];
+  patterns: {
+    context: string;
+    action: string;
+    tried: number;
+    succeeded: number;
+    at_least: number;
+    without_it: number | null;
+    status: "candidate" | "supported";
+  }[];
+};
+export type Operations = {
+  outbox: Record<string, number>;
+  runs: Record<string, number>;
+  models: { task: string; model: string; outcome: string; calls: number; tokens: number; average_milliseconds: number }[];
+  reads_signals: "model" | "keywords";
+};
+
+const TOKEN = "tracer-token";
+
+/** Kept for this browser tab only: closing it signs out. */
+export const session = {
+  token: () => sessionStorage.getItem(TOKEN),
+  start: (token: string) => sessionStorage.setItem(TOKEN, token),
+  end: () => {
+    sessionStorage.removeItem(TOKEN);
+    window.dispatchEvent(new Event("signed-out"));
+  },
+};
+
+/** A refusal, with the sentence the server wrote for people. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function call<T>(
+  method: "GET" | "POST" | "PATCH",
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${session.token()}`,
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...headers,
+      },
+      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "The server cannot be reached. Check the connection and try again.");
+  }
+  if (response.ok) return (await response.json()) as T;
+  if (response.status === 401 && session.token()) session.end();
+  const problem = (await response.json().catch(() => null)) as {
+    detail?: string;
+    errors?: { loc: string[]; msg: string }[];
+  } | null;
+  const fields = problem?.errors?.map((e) => `${e.loc.at(-1)}: ${e.msg}`).join("; ");
+  throw new ApiError(
+    response.status,
+    fields || problem?.detail || `The server answered with an error (${response.status}).`,
+  );
+}

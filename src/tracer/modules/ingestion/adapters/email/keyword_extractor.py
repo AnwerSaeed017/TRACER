@@ -10,7 +10,8 @@ extractor has a measured baseline to beat (M9). Its limits are deliberate and kn
 - **references**: identifiers that look like TRACER-style business keys (SUP-001, SHIP-501,
   SKU-P9, ORD-101); other numbering schemes are not recognised (a per-tenant pattern list is
   configuration, for when a real customer's formats are known);
-- **impact window**: not extracted (free-text dates are too ambiguous for rules).
+- **impact window**: only a stated number of days, counted from when the email was sent (dates in
+  free text are too ambiguous for rules).
 
 The text is only matched against fixed patterns; nothing in it is executed or obeyed.
 """

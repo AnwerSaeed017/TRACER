@@ -80,6 +80,7 @@ def make_settings(**overrides: Any) -> Settings:
         "log_format": "console",
         "database_connect_timeout_seconds": 2.0,
         "migrations_dir": MIGRATIONS_DIR,
+        "web_dir": PROJECT_ROOT / "no-web-app",  # a local build must not change results
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)

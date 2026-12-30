@@ -1,6 +1,7 @@
 """The HTTP layer, with fake dependencies: no database, no network."""
 
 from dataclasses import replace
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -118,3 +119,19 @@ def test_api_docs_are_hidden_in_production() -> None:
         assert client.get("/openapi.json").status_code == 404
     with TestClient(_app()) as client:
         assert client.get("/openapi.json").status_code == 200
+
+
+def test_the_web_app_is_served_beside_the_api_with_a_strict_policy(tmp_path: Path) -> None:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<title>TRACER</title>", encoding="utf-8")
+    (tmp_path / "assets" / "index-abc123.js").write_text("1", encoding="utf-8")
+    with TestClient(create_app(build_container(make_settings(web_dir=tmp_path)))) as client:
+        page = client.get("/")
+        script = client.get("/assets/index-abc123.js")
+        assert client.get("/health/live").json() == {"status": "ok"}
+        assert client.get("/api/v1/cases").status_code == 401
+        assert client.get("/../pyproject.toml").status_code == 404
+    assert "TRACER" in page.text
+    assert "default-src 'self'" in page.headers["Content-Security-Policy"]
+    assert page.headers["Cache-Control"] == "no-cache"
+    assert "immutable" in script.headers["Cache-Control"]

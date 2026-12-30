@@ -18,14 +18,14 @@ SIGNALS_SYSTEM: Final = (
 )
 SIGNALS_USER: Final = "Signals:\n{signals}\n\nPassages:\n{passages}"
 
-EXPLAIN_VERSION: Final = 1
+EXPLAIN_VERSION: Final = 2
 EXPLAIN_SYSTEM: Final = (
     "You explain a supply-chain disruption to the person who must decide on a recovery plan. "
     "Write 3 short paragraphs of plain text, at most 150 words together: what happens if nobody "
     "acts; why it happened and how certain that is; what is proposed and what to watch out for, "
-    "including assumptions and missing data. "
+    "including assumptions. Say that data is missing only if a fact says so. "
     "Use only the material given. After every statement cite its source like [F2] or [P1]. "
-    "Copy numbers and dates exactly as written and do not calculate new ones. If the cause is "
-    "not established, say so. " + EVIDENCE_RULE
+    "Copy numbers and dates exactly as written, in digits, and do not calculate new ones. "
+    "If the cause is not established, say so. " + EVIDENCE_RULE
 )
 EXPLAIN_USER: Final = "{context}"

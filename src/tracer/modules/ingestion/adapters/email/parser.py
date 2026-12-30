@@ -68,7 +68,8 @@ def _sent_at(message: EmailMessage) -> datetime | None:
         sent = parsedate_to_datetime(str(raw))
     except (TypeError, ValueError):
         return None  # a malformed Date header is common and not fatal
-    return sent.astimezone(UTC) if sent.tzinfo else None
+    # "-0000", or no zone at all: read as UTC. At most half a day off, better than not knowing.
+    return sent.astimezone(UTC) if sent.tzinfo else sent.replace(tzinfo=UTC)
 
 
 def _content(part: Message) -> str:

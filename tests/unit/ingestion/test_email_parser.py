@@ -50,6 +50,15 @@ def test_a_malformed_date_is_tolerated() -> None:
     assert parse(message.as_bytes()).sent_at is None
 
 
+def test_a_date_in_utc_without_a_local_zone_is_utc() -> None:
+    """RFC 5322: "-0000" is UTC from a sender that does not say its zone, as many machines do."""
+    message = EmailMessage()
+    message["Subject"] = "late"
+    message["Date"] = "Thu, 05 Nov 2026 09:00:00 -0000"
+    message.set_content("delayed by 7 days")
+    assert parse(message.as_bytes()).sent_at == T0
+
+
 @pytest.mark.parametrize("raw", [b"", b"\r\n\r\n", b"just some bytes without headers"])
 def test_not_an_email(raw: bytes) -> None:
     with pytest.raises(InvalidValueError):

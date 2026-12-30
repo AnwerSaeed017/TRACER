@@ -482,7 +482,11 @@ class CaseWorkflow:
             return "the data changed after the approval: " + "; ".join(problems)
         try:
             await self._s.holds.acquire(
-                case.tenant_id, case.id, holds_for(option), situation.capacity
+                case.tenant_id,
+                case.id,
+                holds_for(option),
+                situation.capacity,
+                instead_of=situation.broken,
             )
         except SupplyTakenError as error:
             return str(error)

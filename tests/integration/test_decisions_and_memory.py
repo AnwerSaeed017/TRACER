@@ -124,6 +124,28 @@ class TestHolds:
         await holds.release(TENANT, won[1])
         await holds.acquire(TENANT, DisruptionCaseId.new(), self.hold(30), capacity)
 
+    async def test_one_case_at_most_takes_over_a_broken_promise(self, sessions: Sessions) -> None:
+        holds = SupplyHolds(SqlAlchemyHoldStore(sessions), FrozenClock(T0))
+        capacity = {self.SOURCE: Decimal(100)}
+        await holds.acquire(TENANT, DisruptionCaseId.new(), self.hold(80), capacity)
+        with pytest.raises(SupplyTakenError):  # there is no room without taking it over
+            await holds.acquire(TENANT, DisruptionCaseId.new(), self.hold(40), capacity)
+        results = await asyncio.gather(
+            *(
+                holds.acquire(
+                    TENANT,
+                    DisruptionCaseId.new(),
+                    self.hold(40),
+                    capacity,
+                    instead_of=self.hold(80),
+                )
+                for _ in range(2)
+            ),
+            return_exceptions=True,
+        )
+        assert sorted(isinstance(r, SupplyTakenError) for r in results) == [False, True]
+        assert await holds.of_other_cases(TENANT, DisruptionCaseId.new()) == self.hold(40)
+
     async def test_a_hold_expires(self, sessions: Sessions) -> None:
         case = DisruptionCaseId.new()
         early = SupplyHolds(SqlAlchemyHoldStore(sessions), FrozenClock(T0))

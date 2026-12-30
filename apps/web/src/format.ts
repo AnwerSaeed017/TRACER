@@ -40,5 +40,6 @@ export function value(v: unknown): string {
     return currency ? money({ amount, currency }) : `${amount} ${(unit ?? "").toLowerCase()}`.trim();
   }
   if (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v)) return moment(v);
+  if (typeof v === "string" && /^[a-z]+(_[a-z]+)*$/.test(v)) return words(v); // a status, not a name
   return typeof v === "string" ? v : JSON.stringify(v);
 }

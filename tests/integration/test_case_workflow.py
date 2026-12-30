@@ -11,12 +11,14 @@ import pytest
 from tests.support import T0
 from tests.world import World
 from tracer.entrypoints.demo.company import SOURCE_SYSTEM, rows
+from tracer.modules.decisioning.adapters.persistence.repository import SqlAlchemyHoldStore
+from tracer.modules.decisioning.application.supply_holds import SupplyHolds
 from tracer.modules.governance.domain.access import PermissionDeniedError
 from tracer.modules.orchestration.application.runner import RunStatus
 from tracer.modules.reasoning.domain.recovery import Strategy
 from tracer.modules.supply_chain.domain.values import CaseStatus
 from tracer.shared.errors import BusinessRuleError
-from tracer.shared.identifiers import EvidenceId
+from tracer.shared.identifiers import DisruptionCaseId, EvidenceId
 
 pytestmark = pytest.mark.integration
 
@@ -221,3 +223,27 @@ async def test_planning_again_also_renews_the_impact(world: World) -> None:
     # The page and the explanation must describe the same world as the new options.
     [nothing] = [o for o in analysis["options"]["items"] if o["strategy"] == "do_nothing"]
     assert analysis["impact"]["late_orders"] == nothing["likely"]["late_orders"] == 0
+
+
+async def test_a_new_disruption_can_break_an_earlier_plan(world: World) -> None:
+    first = await world.email(*CONGESTION)
+    flows = (await world.analysis(first))["proposal"]["actions"]
+    assert any("SHIP-502 to ORD-103" in a["description"] for a in flows)
+    await world.approve(first)
+    already = len(await world.operations())
+
+    # The goods the first plan counts on are late again: its promise to ORD-103 is broken.
+    second = await world.email("SHIP-502 delayed", "SHIP-502 is delayed by 12 days.")
+    analysis = await world.analysis(second)
+    late = {o["label"]: o["late_days"] for o in analysis["impact"]["orders"] if o["late_days"]}
+    assert set(late) == {"ORD-103"}
+    assert any("ORD-103" in a and "earlier plan" in a for a in analysis["situation"]["assumptions"])
+
+    await world.approve(second)  # it takes the broken promise over, and nothing is held twice
+    assert await world.status(second) is RunStatus.DONE
+    assert len(await world.operations()) > already
+    holds = SupplyHolds(SqlAlchemyHoldStore(world.container.session_factory), world.container.clock)
+    held = await holds.of_other_cases(world.tenant, DisruptionCaseId.new())
+    [need] = [o for o in analysis["impact"]["orders"] if o["label"] == "ORD-103"]
+    promised = sum(h.quantity for h in held if h.order_id == need["id"])
+    assert promised == 100

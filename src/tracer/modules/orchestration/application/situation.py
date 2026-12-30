@@ -35,6 +35,7 @@ from tracer.modules.knowledge.domain.nodes import GraphNode
 from tracer.modules.reasoning.domain.deduction import capacities
 from tracer.modules.reasoning.domain.network import (
     Disruption,
+    Flow,
     InboundShipment,
     Lot,
     Network,
@@ -42,6 +43,7 @@ from tracer.modules.reasoning.domain.network import (
     Order,
     Reservation,
     Site,
+    SourceKind,
 )
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
 from tracer.modules.supply_chain.domain.values import DisruptionKind
@@ -95,6 +97,7 @@ class Situation:
     network: Network
     disruption: Disruption
     capacity: Mapping[SourceKey, Decimal]  # before subtracting other cases' holds
+    broken: frozenset[Hold]  # what earlier plans promised and this disruption breaks
     keys: Mapping[str, str]  # node id -> the business key other systems know it by
     named: tuple[GraphNode, ...]  # what the report is about, resolved
     parties: Mapping[str, Mapping[str, tuple[str, ...]]]  # type -> party -> its shipments here
@@ -281,14 +284,22 @@ class _Assembly:
             s.id: disruption.delay_days.get(s.id, 0) > 0 or self._own_delay(s.id) > 0
             for s in network.shipments
         }
+        broken = frozenset(
+            h
+            for h in self.held
+            if h.source_id in disruption.delay_days
+            or h.source_id in disruption.unusable_lots
+            or h.source_id in disruption.unavailable_suppliers
+        )
         recorded = [e.recorded_from for e in self.graph.edges]
         return Situation(
             case=self.case,
             policy=self.policy,
             policy_version=self.policy_version,
-            network=self._without_holds(network),
+            network=self._without_holds(network, broken),
             disruption=disruption,
             capacity=capacity,
+            broken=broken,
             keys={str(n.id): _key(n) for n in self.graph.nodes.values()},
             named=tuple(self.named.values()),
             parties=self._parties(late),
@@ -527,16 +538,35 @@ class _Assembly:
             parties[kind] = dict(members)
         return parties
 
-    def _without_holds(self, network: Network) -> Network:
-        if not self.held:
-            return network
+    def _without_holds(self, network: Network, broken: frozenset[Hold]) -> Network:
+        """Supply other plans hold is gone, and so is the demand it serves. Except where this
+        disruption breaks the promise: that order needs a plan again."""
+        kept = [h for h in self.held if h not in broken]
+        open_orders = {o.id: o.label for o in network.orders}
+        promised = []
+        for hold in sorted(broken, key=lambda h: (h.order_id, h.source)):
+            if hold.order_id in open_orders:
+                self.notes.assume(
+                    f"{open_orders[hold.order_id]} is planned again: this breaks an earlier plan"
+                )
+            if hold.kind == SourceKind.SHIPMENT:
+                promised.append(
+                    Flow(
+                        hold.order_id,
+                        hold.product_id,
+                        SourceKind.SHIPMENT,
+                        hold.source_id,
+                        hold.quantity,
+                    )
+                )
+        network = replace(network, promised=tuple(promised))
         taken: dict[SourceKey, Decimal] = defaultdict(Decimal)
         served: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
-        for hold in self.held:
+        for hold in kept:
             taken[hold.source] += hold.quantity
             served[hold.order_id, hold.product_id] += hold.quantity
         touched = {lot.id for lot in network.lots} | {s.id for s in network.shipments}
-        if any(h.source_id in touched for h in self.held):
+        if any(h.source_id in touched for h in kept):
             self.notes.assume("supply already used by other recovery plans is not available here")
 
         def left(key: SourceKey, quantity: Decimal) -> Decimal:

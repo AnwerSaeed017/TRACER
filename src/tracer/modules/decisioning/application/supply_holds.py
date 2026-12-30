@@ -5,10 +5,14 @@ does not help if both check at the same moment. So a plan must *acquire* what it
 under a lock per source, the sum of all active holds may not exceed what the source has. The loser
 gets a clear refusal and plans again with what is left.
 
+A later disruption can break a promise (the held shipment is late, the held lot is recalled). The
+plan that repairs it names those holds and replaces them in the same step; if another case was
+faster, they are gone and this one is refused.
+
 A hold expires: by then the ERP's own stock figures (synchronised separately) reflect the plan.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -48,10 +52,12 @@ class HoldStore(Protocol):
         holds: Sequence[Hold],
         capacity: Mapping[SourceKey, Decimal],
         *,
+        instead_of: Collection[Hold],
         now: datetime,
         expires_at: datetime,
     ) -> list[SourceKey]:
-        """Replace this case's holds, or change nothing and return the sources that lack supply."""
+        """Replace this case's holds and ``instead_of`` (of other cases), or change nothing and
+        return the sources that lack supply or whose hold is gone."""
         ...
 
     async def release(
@@ -74,10 +80,18 @@ class SupplyHolds:
         case_id: DisruptionCaseId,
         holds: Sequence[Hold],
         capacity: Mapping[SourceKey, Decimal],
+        *,
+        instead_of: Collection[Hold] = (),
     ) -> None:
         now = self._clock.now()
         lacking = await self._store.acquire(
-            tenant_id, case_id, holds, capacity, now=now, expires_at=now + HOLD_LIFETIME
+            tenant_id,
+            case_id,
+            holds,
+            capacity,
+            instead_of=instead_of,
+            now=now,
+            expires_at=now + HOLD_LIFETIME,
         )
         if lacking:
             named = ", ".join(sorted({f"{kind} {source}" for kind, source, _ in lacking}))

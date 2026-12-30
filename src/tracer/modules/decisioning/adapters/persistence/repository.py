@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Any, cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import CursorResult, func, select, update
+from sqlalchemy import ColumnElement, CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tracer.modules.decisioning.adapters.persistence.models import (
@@ -133,6 +133,7 @@ class SqlAlchemyHoldStore:
         holds: Sequence[Hold],
         capacity: Mapping[SourceKey, Decimal],
         *,
+        instead_of: Collection[Hold],
         now: datetime,
         expires_at: datetime,
     ) -> list[SourceKey]:
@@ -140,7 +141,9 @@ class SqlAlchemyHoldStore:
         for hold in holds:
             wanted[hold.source] += hold.quantity
         async with self._sessions.begin() as session:
-            for source in sorted(wanted):  # one order for everybody: no deadlock
+            for source in sorted(
+                {*wanted, *(h.source for h in instead_of)}
+            ):  # one order for everybody: no deadlock
                 await session.execute(
                     select(
                         func.pg_advisory_xact_lock(
@@ -149,12 +152,19 @@ class SqlAlchemyHoldStore:
                     )
                 )
             held: dict[SourceKey, Decimal] = defaultdict(Decimal)
-            for other in await self._active(session, tenant_id, case_id, now):
-                held[other.source] += other.quantity
+            replaced: dict[UUID, Hold] = {}
+            for row_id, other in await self._active(session, tenant_id, case_id, now):
+                if other in instead_of:
+                    replaced[row_id] = other
+                else:
+                    held[other.source] += other.quantity
             lacking = [s for s, q in wanted.items() if held[s] + q > capacity.get(s, Decimal(0))]
+            lacking += [h.source for h in instead_of if h not in replaced.values()]
             if lacking:
                 return lacking
-            await self._release(session, tenant_id, case_id, now)
+            await self._release(session, tenant_id, now, SupplyHoldRecord.case_id == case_id.value)
+            if replaced:
+                await self._release(session, tenant_id, now, SupplyHoldRecord.id.in_(replaced))
             session.add_all(
                 SupplyHoldRecord(
                     id=uuid4(),
@@ -174,23 +184,23 @@ class SqlAlchemyHoldStore:
 
     async def release(self, tenant_id: TenantId, case_id: DisruptionCaseId, at: datetime) -> None:
         async with self._sessions.begin() as session:
-            await self._release(session, tenant_id, case_id, at)
+            await self._release(session, tenant_id, at, SupplyHoldRecord.case_id == case_id.value)
 
     async def active(
         self, tenant_id: TenantId, *, excluding: DisruptionCaseId, at: datetime
     ) -> list[Hold]:
         async with self._sessions() as session:
-            return await self._active(session, tenant_id, excluding, at)
+            return [hold for _, hold in await self._active(session, tenant_id, excluding, at)]
 
     @staticmethod
     async def _release(
-        session: AsyncSession, tenant_id: TenantId, case_id: DisruptionCaseId, at: datetime
+        session: AsyncSession, tenant_id: TenantId, at: datetime, which: ColumnElement[bool]
     ) -> None:
         await session.execute(
             update(SupplyHoldRecord)
             .where(
                 SupplyHoldRecord.tenant_id == tenant_id.value,
-                SupplyHoldRecord.case_id == case_id.value,
+                which,
                 SupplyHoldRecord.released_at.is_(None),
             )
             .values(released_at=at)
@@ -199,7 +209,7 @@ class SqlAlchemyHoldStore:
     @staticmethod
     async def _active(
         session: AsyncSession, tenant_id: TenantId, excluding: DisruptionCaseId, at: datetime
-    ) -> list[Hold]:
+    ) -> list[tuple[UUID, Hold]]:
         rows = await session.scalars(
             select(SupplyHoldRecord).where(
                 SupplyHoldRecord.tenant_id == tenant_id.value,
@@ -208,7 +218,9 @@ class SqlAlchemyHoldStore:
                 SupplyHoldRecord.expires_at > at,
             )
         )
-        return [Hold(r.kind, r.source_id, r.product_id, r.order_id, r.quantity) for r in rows]
+        return [
+            (r.id, Hold(r.kind, r.source_id, r.product_id, r.order_id, r.quantity)) for r in rows
+        ]
 
 
 # ---------------------------------------------------------------------- mapping

@@ -109,6 +109,9 @@ def net(network: Network, disruption: Disruption) -> tuple[Flow, ...]:
                 reserved.id,
                 reservation.quantity,
             )
+    for flow in network.promised:
+        if (flow.order_id, flow.product_id) in need:
+            take(flow.order_id, flow.product_id, flow.source, flow.source_id, flow.quantity)
     # What is reserved for an order outside this network must not be given away either.
     for reservation in network.reservations:
         lot_left = lots.get(reservation.lot_id)

@@ -98,7 +98,9 @@ A token is shown once, stored only as a hash, and used as `Authorization: Bearer
 
 **Keep it fresh.** Before anything is carried out, a plan is checked again on the newest data, so an
 old export leads to plans being refused or, worse, to stock that is no longer there. Hourly is a good
-start.
+start. If the newest import is older than a plan may be, the case says how old the figures are. Goods an
+approved plan uses stay reserved in TRACER until an import arrives that is at least 7 days younger than
+the plan, so your ERP should have booked a confirmed operation by then.
 
 ## 3. News about disruptions
 

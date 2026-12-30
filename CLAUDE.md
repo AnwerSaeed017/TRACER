@@ -11,6 +11,7 @@ lives in `decision_logs/`; this file is how the code is built.
   one meets its acceptance criteria. Order: M0 foundation, M1 domain, M2 ingestion,
   M3 knowledge graph, M4 retrieval, M5 reasoning, M6 decisioning, M7 orchestration,
   M8 governance and execution, M9 evaluation and observability, M10 product and deployment.
+  All are built (30 December 2026); what is deliberately missing is listed at the end of each log.
 - Every component goes **Learn → Design → Test → Implement → Validate → Document**.
 - Every part that is built gets an entry in `decision_logs/` (context, options considered,
   decision, consequences, how it was verified). Code without a decision log entry is not done.
@@ -24,15 +25,20 @@ lives in `decision_logs/`; this file is how the code is built.
 src/tracer/
   entrypoints/   how the outside world calls in: http/ (FastAPI), cli/, workers/ (later)
   bootstrap/     composition root: builds and wires every concrete object
-  modules/       business capabilities (from M1), each: domain/ application/ adapters/
-  platform/      reusable infrastructure: configuration, database, observability, ...
+  modules/       business capabilities, each: domain/ application/ adapters/
+                 supply_chain ingestion knowledge retrieval memory reasoning decisioning
+                 governance execution; orchestration is the only one that uses the others
+  platform/      reusable infrastructure: configuration, database, messaging, model_gateway, ...
   shared/        shared kernel, pure Python: typed ids, Money, Quantity, TimeRange, Clock,
                  domain errors, AggregateRoot/DomainEvent, health contract
 migrations/      Alembic revisions (0001_baseline.py, 0002_...)
-tests/           unit/ integration/ architecture/ (+ workflow/ evaluation/ e2e/ later)
+tests/           unit/ integration/ architecture/ evaluation/ (real models, run by hand)
+apps/web/        the web app: React + TypeScript, built into static files the API serves
+INTEGRATION.md   how a company connects its systems (its example is imported by a test)
+Dockerfile, compose.yaml   one image for API and worker; a trial with a simulated ERP
 decision_logs/   one document per module: what was built, why, how to learn it (local, git-ignored)
 docs/            product research and target architecture (local, git-ignored)
-env/             .env with local settings and secrets (local, git-ignored)
+env/             .env with local settings and secrets (local, git-ignored; README lists them)
 ```
 
 ## Dependency rules (enforced by import-linter in CI)
@@ -161,6 +167,19 @@ One shared core for every customer; customers differ by **data**, not by code fo
   re-validate. Merges are explicit (who, why, evidence), never delete, and are reversed by
   `unmerge`; a merge locks both nodes. Link tables reference nodes by `(tenant_id, node_id)`.
 
+## Cases that meet each other
+
+- Goods an approved plan uses are **held** (`SupplyHolds`), acquired under a lock per source, in the
+  same transaction that checks the sum. A hold ends with the first import that is newer than its
+  lifetime, never with time alone.
+- What a case found out (delays, failed suppliers, blocked stock) is a fact for every other case until
+  the ERP has had time to show it, and names the case it comes from. Dismissing that case removes it.
+- A new disruption that breaks an earlier plan's promise brings the order back; the new plan replaces
+  the broken hold in the same step. An executed purchase is never forgotten.
+- Missing data is a *gap*, a filled-in value an *assumption*; both are shown to whoever decides.
+- Before execution everything is derived again from today's data; a plan that is no better than doing
+  nothing is dropped.
+
 ## Events and execution
 
 - Durable events use a transactional outbox written in the same transaction as the business
@@ -194,7 +213,8 @@ One shared core for every customer; customers differ by **data**, not by code fo
 - Prompts are versioned modules (`SYSTEM`, `USER`, `VERSION`). Change the text, bump the
   version. Prompts state general rules, never wording copied from an evaluation case.
 - Untrusted text (emails, documents, supplier messages) is data, never instructions. It is
-  marked as evidence and cannot grant permissions.
+  marked as evidence and cannot grant permissions. Sentences addressed to software are removed in
+  code before any reader sees them, and shown to people as not used.
 - Extraction from free text sits behind a port (`DisruptionExtractor`). The deterministic
   keyword baseline is the default and the benchmark a model-based extractor must beat.
   "Nothing recognised" is a valid answer (UNRECOGNISED, evidence kept); never guess a kind.
@@ -203,6 +223,8 @@ One shared core for every customer; customers differ by **data**, not by code fo
 - The judge model uses a different provider from the agent it grades unless a setting says
   otherwise.
 - Unit and workflow tests use fake models only; real models run only in evaluations.
+- Evaluation: held-out cases are measured, never used to improve a prompt or a word list. Report
+  ranges over runs, and always the baseline next to the model.
 - Reasoning capabilities (abduction, induction, deduction, counterfactual) live outside
   LangGraph and return structured results with evidence ids, assumptions and uncertainty.
   LangGraph nodes are thin: read state, call one application service, return changed fields.
@@ -232,8 +254,8 @@ One shared core for every customer; customers differ by **data**, not by code fo
 - All settings in `platform/configuration/settings.py` (pydantic-settings), from the
   environment with `env/.env` as the local fallback. Invalid configuration stops start-up.
   No hardcoded URLs, keys or model names.
-- Secrets are `SecretStr`, are never logged, and never appear in error messages. Only
-  `env/.env.example` is committed. gitleaks runs in pre-commit and CI.
+- Secrets are `SecretStr`, are never logged, and never appear in error messages. Nothing in
+  `env/` is committed. gitleaks runs in pre-commit and CI.
 - Log to stdout with `logging`, configured once. Use `extra={...}` for fields. Every line
   inside a request carries the request id. Do not log secrets, tokens, query strings or
   raw documents.
@@ -247,7 +269,7 @@ One shared core for every customer; customers differ by **data**, not by code fo
 | Unit | `tests/unit/` | No network, no database; fakes from `tests/fakes.py` |
 | Integration | `tests/integration/` | Real PostgreSQL via `TEST_DATABASE_URL` (name must end `_test`) |
 | Architecture | `tests/architecture/` | Import contracts hold |
-| Workflow, evaluation, contract, security, e2e | added with the modules that need them | |
+| Evaluation | `tests/evaluation/` | `uv run python -m tests.evaluation`; costs model calls, not in CI |
 
 - Test behaviour and failure paths, not implementation details. Every bug fix starts with a
   failing test.
@@ -264,7 +286,8 @@ uv run ruff check .
 uv run mypy
 uv run lint-imports
 uv run alembic upgrade head
-uv run pytest
+uv run pytest -n 4
+npm --prefix apps/web test && npm --prefix apps/web run build
 ```
 
 And: each new class sits in one layer and depends only on what that layer allows; every
@@ -275,4 +298,4 @@ the right status; each model change has a reviewed migration; the decision log i
 
 Windows 11 development machine; PostgreSQL 16 installed locally (`D:\postgre sql\bin`);
 databases `tracer` and `tracer_test`. Use `uv` for everything Python. Keep caches, data and
-large files on D:. pgvector is not installed yet (needed from M4).
+large files on D:. The Docker disk is on C: (nearly full): images are built in CI.

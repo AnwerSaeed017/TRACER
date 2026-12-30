@@ -35,6 +35,7 @@ from tracer.modules.reasoning.domain.network import (
 from tracer.modules.reasoning.domain.recovery import Limits, Scenario, Strategy, do_nothing
 
 DEFAULT_TIME_LIMIT_SECONDS: Final = 5.0
+TIDY_STEPS: Final = 0.5
 _SOLVED: Final = (cp_model.OPTIMAL, cp_model.FEASIBLE)
 
 
@@ -66,6 +67,8 @@ class CpSatPlanner:
         model.add(goal <= round(solver.objective_value))
         model.minimize(built.expected * (len(built.used) + 1) + built.changes)
         tidy = self._solver()
+        # Not worth much waiting. Counted in the solver's own steps: the same on every machine.
+        tidy.parameters.max_deterministic_time = TIDY_STEPS
         return (*(built.read(tidy) if tidy.solve(model) in _SOLVED else first), proven)
 
     def _solver(self) -> cp_model.CpSolver:

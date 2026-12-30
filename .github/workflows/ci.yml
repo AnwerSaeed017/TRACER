@@ -69,4 +69,39 @@ jobs:
         run: uv run alembic upgrade head
 
       - name: Tests
-        run: uv run pytest
+        run: uv run pytest -n 4
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      POSTGRES_PASSWORD: throwaway # of a container that lives for this job
+      SIMULATOR_TOKEN: throwaway
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start everything
+        run: docker compose --profile demo up --build --detach --wait --wait-timeout 180 api worker simulator
+      - name: Load the demo company and see the web app
+        run: |
+          docker compose run --rm api tracer demo
+          curl --fail --silent http://127.0.0.1:8000/health/ready
+          curl --fail --silent http://127.0.0.1:8000/ | grep -q "<title>"
+      - if: failure()
+        run: docker compose logs

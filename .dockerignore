@@ -1,0 +1,11 @@
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!alembic.ini
+!migrations
+!src
+!apps
+**/node_modules
+**/dist
+**/__pycache__

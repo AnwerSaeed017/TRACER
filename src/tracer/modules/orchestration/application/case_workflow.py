@@ -16,7 +16,7 @@ without it. No model output reaches a quantity, a cost, a limit, an approval or 
 import asyncio
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from decimal import Decimal
 from enum import StrEnum
@@ -46,6 +46,7 @@ from tracer.modules.orchestration.application.signals import (
     KeywordSignalReader,
     SignalReader,
     structural_signals,
+    without_instructions,
 )
 from tracer.modules.orchestration.application.situation import (
     OWN_SYSTEM,
@@ -210,9 +211,11 @@ class CaseWorkflow:
         related = await self._s.situations.related_reports(situation)
         near = {**dict.fromkeys(related, 1), **dict.fromkeys(case.evidence_ids, 0)}
         question = " ".join([case.summary, *(n.display_name for n in situation.named)])
-        passages = await self._s.evidence.search(
+        found = await self._s.evidence.search(
             tenant, Question(text=question, near=near), limit=MAX_PASSAGES
         )
+        cleaned = {p.id: without_instructions(p.text) for p in found}
+        passages = [replace(p, text=cleaned[p.id][0]) for p in found]
         # Only reports about this disruption's parties say something about its cause; a passage
         # that merely shares words with it (another port's strike) must not.
         relevant = [p for p in passages if p.document_id in near]
@@ -243,6 +246,7 @@ class CaseWorkflow:
                         "source": p.source_name,
                         "title": p.title,
                         "text": p.text,
+                        "withheld": list(cleaned[p.id][1]),
                         "received_at": p.received_at.isoformat(),
                         "distance": near.get(p.document_id),
                     }

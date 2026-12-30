@@ -8,16 +8,48 @@ customer orders it touches, investigates likely causes against evidence, simulat
 options, verifies them against business rules, asks an authorised person to approve, executes
 through the existing ERP/WMS and confirms the result.
 
-> Status: **M3 in progress (M3.1 ontology registry done).** M2 complete: signed webhook and
-> email intake with evidence storage and deduplication; a transactional outbox delivered by
-> workers at least once, in order, with retries and dead-lettering; reports become
-> `DisruptionCase`s idempotently. M3.1: a versioned, immutable ontology (shared core + industry
-> and tenant extensions) that validates every future graph write.
+![](.github/case.png)
+
+## What it does
+
+1. **Reads** a disruption from an email, a signed web request or a phone note, and keeps the original.
+2. **Finds what it touches** in a knowledge graph of your suppliers, shipments, stock and orders, where
+   every fact has a source and a history.
+3. **Explains why**, by weighing quoted evidence for and against each possible cause. "Not
+   established" is an answer.
+4. **Plans** with a constraint solver: a few options, each tested against several scenarios and
+   recalculated by independent code before anyone sees it.
+5. **Asks** a person who is allowed to decide, for exactly this plan.
+6. **Carries it out** in the ERP and WMS once, also when an answer gets lost, and undoes it if a step
+   is refused.
+7. **Remembers** how it went, for the next similar case.
+
+A language model is optional. It reads signals from text and writes the summary; it never calculates,
+decides or sends anything, and its text is shown only if its numbers and sources check out.
+
+To connect a company's systems, see [INTEGRATION.md](INTEGRATION.md).
+
+## Try it
+
+```bash
+# with Docker
+export POSTGRES_PASSWORD=choose-one SIMULATOR_TOKEN=choose-another
+export CONNECTORS='[
+  {"tenant_id": "7f0c1d4e-0000-4000-8000-000000000001", "target": "erp", "base_url": "http://simulator:8100", "token": "choose-another"},
+  {"tenant_id": "7f0c1d4e-0000-4000-8000-000000000001", "target": "wms", "base_url": "http://simulator:8100", "token": "choose-another"}]'
+docker compose --profile demo up --build --detach
+docker compose run --rm api tracer token issue --name "Amir" --role approver \
+  --tenant 7f0c1d4e-0000-4000-8000-000000000001
+```
+
+Open <http://127.0.0.1:8000>, sign in with the token, choose *Report* and report congestion at
+`PORT-KHI`. The demo company's ERP and WMS are simulated.
 
 ## Requirements
 
 - Python 3.12 and [uv](https://docs.astral.sh/uv/)
 - PostgreSQL 16 with two databases: `tracer` and `tracer_test`
+- Node 22, to build the web app
 
 ## Setup
 
@@ -25,6 +57,9 @@ through the existing ERP/WMS and confirms the result.
 uv sync                                  # create .venv and install locked dependencies
 # create env/.env (git-ignored) with at least DATABASE_URL, see Configuration
 uv run alembic upgrade head              # migrate the database
+uv run tracer ontology publish-core      # the shared vocabulary
+npm --prefix apps/web ci && npm --prefix apps/web run build   # the web app, served by the API
+uv run tracer demo                       # optional: a demo company
 uv run pre-commit install                # run the quality checks before every commit
 ```
 
@@ -53,14 +88,27 @@ Invalid values stop start-up with a message naming the setting.
 | `WEBHOOK_SOURCES` | `[]` | JSON list: `[{"name": "acme-portal", "tenant_id": "<uuid>", "secrets": ["<32+ chars>"]}]` |
 | `WEBHOOK_TOLERANCE_SECONDS` | `300` | how old a signed timestamp may be (replay window) |
 | `WEBHOOK_MAX_BODY_BYTES` | `262144` | larger bodies get 413 |
+| `CONNECTORS` | `[]` | JSON list: `[{"tenant_id": "<uuid>", "target": "erp", "base_url": "https://...", "token": "..."}]`, target `erp` or `wms` |
+| `CONNECTOR_TIMEOUT_SECONDS` | `20` | after this the outcome is unknown, and TRACER asks |
+| `AGENT_LLM_PROVIDER` / `AGENT_LLM_MODEL` | `none` | `groq`, `gemini` or `ollama`; `none` runs without a model |
+| `FALLBACK_LLM_PROVIDER` / `_MODEL` | `none` | used when the first does not answer |
+| `GROQ_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_BASE_URL` | unset | of the provider you chose |
+| `LLM_TIMEOUT_SECONDS` / `LLM_DAILY_TOKEN_BUDGET` | `60` / `200000` | over budget: the deterministic way |
+| `JUDGE_LLM_PROVIDER` / `_MODEL` | `none` | grades texts in the evaluation; another provider than the agent |
+| `PLANNER_TIME_LIMIT_SECONDS` | `5` | per kind of plan; then the best plan found so far is used |
+| `WORKFLOW_POLL_INTERVAL_SECONDS` | `1` | idle wait of the worker between cases |
+| `WEB_DIR` | `apps/web/dist` | the built web app |
 
 ## Run
 
 ```bash
 uv run tracer serve                      # http://127.0.0.1:8000/docs
-uv run tracer worker                     # deliver outbox events (run one or several)
+uv run tracer worker                     # deliver events and run cases (one or several)
 uv run tracer outbox replay <event-id> --reason "..."   # retry a dead-lettered event (audited)
-uv run tracer ontology publish-core      # publish the core ontology (no-op when unchanged)
+uv run tracer tenant create --name "Acme" --namespace acme
+uv run tracer token issue --tenant <id> --name "Petra" --role planner
+uv run tracer import master-data.json --tenant <id>
+npm --prefix apps/web run dev            # the web app with live reload, against port 8000
 ```
 
 The API stores events in a transactional outbox; the worker delivers them to consumers
@@ -115,8 +163,12 @@ uv run ruff format --check .
 uv run ruff check .
 uv run mypy
 uv run lint-imports
-uv run pytest                            # integration tests need TEST_DATABASE_URL
+uv run pytest -n 4                       # integration tests need TEST_DATABASE_URL
+npm --prefix apps/web test
+uv run python -m tests.evaluation        # how good the answers are; uses the configured models
 ```
+
+The last measurement is in [tests/evaluation/results.json](tests/evaluation/results.json).
 
 ## Documentation
 

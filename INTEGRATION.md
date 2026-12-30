@@ -1,0 +1,173 @@
+# Connecting TRACER to a company's systems
+
+For the team that runs the ERP, WMS and mail of a company that starts using TRACER. Nothing in
+TRACER's code changes per customer: everything below is data, settings and a small service on your
+side.
+
+| Step | You provide | Typical source |
+|---|---|---|
+| 1. Tenant and people | names and roles | |
+| 2. Master data | suppliers, shipments, stock, orders | a nightly or hourly ERP export |
+| 3. News | emails or signed web requests | mailbox forwarding, carrier portal, TMS |
+| 4. Actions | three HTTP calls TRACER can make | middleware in front of ERP and WMS |
+| 5. Rules | approval limits, assumptions | operations and finance |
+
+Steps 1 to 3 are enough to see impact, causes and plans. Without step 4 nothing can be carried out:
+an approved plan stops and says which system is not connected. That is a good way to start.
+
+## 1. Tenant and people
+
+```bash
+tracer tenant create --name "Acme" --namespace acme
+tracer token issue --tenant <tenant id> --name "Petra" --role planner
+```
+
+| Role | May |
+|---|---|
+| `viewer` | read |
+| `planner` | report disruptions, plan again, choose another option, dismiss a case |
+| `approver` | also approve and turn down plans, up to the limit in the rules |
+| `admin` | also import master data and change the rules |
+
+A token is shown once, stored only as a hash, and used as `Authorization: Bearer <token>`.
+
+## 2. Master data
+
+`tracer import file.json --tenant <id>`, or `POST /api/v1/master-data` with an admin's token. At most
+20,000 rows of each kind per file; send several files if you have more.
+
+```json
+{
+  "source_system": "erp",
+  "entities": [
+    {"type": "SUPPLIER", "key": "V-1001", "name": "Shenzhen Flow Systems", "aliases": ["SFS"]},
+    {"type": "PRODUCT", "key": "P9", "name": "Pump P9", "attributes": {"unit_of_measure": "EACH"}},
+    {"type": "WAREHOUSE", "key": "KHI", "name": "Karachi warehouse"},
+    {"type": "PORT", "key": "PKKHI", "name": "Port of Karachi"},
+    {"type": "SHIPMENT", "key": "80012", "name": "80012", "attributes": {
+      "status": "in_transit",
+      "planned_arrival": "2027-01-04T08:00:00Z",
+      "expected_arrival": "2027-01-04T08:00:00Z",
+      "expedite_cost": {"amount": "1800", "currency": "USD"}, "expedite_days_saved": 5}},
+    {"type": "INVENTORY_LOT", "key": "L-77", "name": "L-77"},
+    {"type": "CUSTOMER", "key": "C-5", "name": "City Hospital"},
+    {"type": "CUSTOMER_ORDER", "key": "SO-4711", "name": "SO-4711", "attributes": {
+      "status": "open", "promised_date": "2027-01-06T00:00:00Z",
+      "late_penalty_per_day": {"amount": "500", "currency": "USD"}}}
+  ],
+  "relations": [
+    {"type": "SUPPLIES", "from": {"type": "SUPPLIER", "key": "V-1001"},
+     "to": {"type": "PRODUCT", "key": "P9"}, "attributes": {
+      "unit_price": {"amount": "80", "currency": "USD"}, "lead_time_days": 30,
+      "available_quantity": {"amount": "500", "unit": "EACH"},
+      "minimum_order": {"amount": "100", "unit": "EACH"}}},
+    {"type": "SENT_BY", "from": {"type": "SHIPMENT", "key": "80012"},
+     "to": {"type": "SUPPLIER", "key": "V-1001"}},
+    {"type": "PASSES_THROUGH", "from": {"type": "SHIPMENT", "key": "80012"},
+     "to": {"type": "PORT", "key": "PKKHI"}},
+    {"type": "DESTINED_FOR", "from": {"type": "SHIPMENT", "key": "80012"},
+     "to": {"type": "WAREHOUSE", "key": "KHI"}},
+    {"type": "CARRIES", "from": {"type": "SHIPMENT", "key": "80012"},
+     "to": {"type": "PRODUCT", "key": "P9"},
+     "attributes": {"quantity": {"amount": "120", "unit": "EACH"}}},
+    {"type": "LOT_OF", "from": {"type": "INVENTORY_LOT", "key": "L-77"},
+     "to": {"type": "PRODUCT", "key": "P9"},
+     "attributes": {"quantity": {"amount": "30", "unit": "EACH"}}},
+    {"type": "STORED_AT", "from": {"type": "INVENTORY_LOT", "key": "L-77"},
+     "to": {"type": "WAREHOUSE", "key": "KHI"}},
+    {"type": "PLACED_BY", "from": {"type": "CUSTOMER_ORDER", "key": "SO-4711"},
+     "to": {"type": "CUSTOMER", "key": "C-5"}},
+    {"type": "FULFILLED_FROM", "from": {"type": "CUSTOMER_ORDER", "key": "SO-4711"},
+     "to": {"type": "WAREHOUSE", "key": "KHI"}},
+    {"type": "REQUIRES", "from": {"type": "CUSTOMER_ORDER", "key": "SO-4711"},
+     "to": {"type": "PRODUCT", "key": "P9"},
+     "attributes": {"quantity": {"amount": "60", "unit": "EACH"}}}
+  ]
+}
+```
+
+- Keys are your own. `source_system` + type + key identifies a thing; the ERP and the WMS may use
+  different keys for it.
+- Send the current state as often as you like. What did not change is left alone; what changed gets
+  a new version, and the old one stays readable. `"removed": true` on a relation ends it.
+- A row that does not fit is refused with a sentence that says why; the others are imported.
+- Amounts are text with a currency or a unit, never bare numbers. Times carry a time zone.
+- Something missing does not stop planning. It is listed on the case ("no price, so buying there is
+  not considered").
+- `GET /api/v1/ontology` lists every type, relation and attribute, including your own extensions.
+
+**Keep it fresh.** Before anything is carried out, a plan is checked again on the newest data, so an
+old export leads to plans being refused or, worse, to stock that is no longer there. Hourly is a good
+start.
+
+## 3. News about disruptions
+
+**Emails.** Forward the mailbox through any inbound-email service that can post the raw message to
+`POST /webhooks/<source>/emails`. Codes in the text are recognised if they look like `SUP-001`,
+`SHIP-501`, `SKU-P9`, `ORD-101`, `PORT-KHI`, `CAR-01`, `WH-KHI`. Other number formats are not
+recognised in emails yet; send a structured report instead.
+
+**Structured reports** from a portal, TMS or carrier: `POST /webhooks/<source>/disruption-reports`.
+
+Both are signed; [README.md](README.md#sending-a-webhook) describes the headers. **By phone:** anyone
+with the planner role can use *Report* in the web app.
+
+## 4. Carrying out approved plans
+
+You build a small service (or a flow in your middleware) with three calls, and tell TRACER where it
+is with the `CONNECTORS` setting: one address for `erp`, one for `wms`; they may be the same service.
+
+| Call | Answer |
+|---|---|
+| `POST /operations`, header `Idempotency-Key`, body `{"operation", "payload"}` | 200 or 201 with `{"reference": "<your document number>"}` |
+| `GET /operations/<key>` | 200 with the same reference, or 404 if you never applied it |
+| `POST /operations/<key>/reversal` | 200 or 204 once it is undone |
+
+| Operation | System | Payload besides `quantity` and `unit` |
+|---|---|---|
+| `reserve_stock`, `release_stock` | WMS | `product`, `lot`, `order` |
+| `transfer_stock` | WMS | `product`, `lot`, `order`, `from_site`, `to_site` |
+| `allocate_inbound` | ERP | `product`, `shipment`, `order` |
+| `create_purchase_order` | ERP | `product`, `supplier` |
+| `expedite_shipment` | ERP | `shipment` (no quantity) |
+| `notify_customer` | ERP | `order`, `new_date` (no quantity) |
+
+Three rules make this safe:
+
+1. **The same key is the same operation.** If a key arrives again, return the first answer and do
+   nothing. Keep keys for at least 30 days.
+2. **Say clearly what happened.** 4xx: it did not happen and will not. 429 or 503: it did not happen,
+   try later. After anything else TRACER does not guess: it asks with `GET` before it does anything
+   more.
+3. **Undo what can be undone.** If a later action is refused, TRACER reverses the earlier ones.
+   `create_purchase_order`, `expedite_shipment` and `notify_customer` are never reversed, so they are
+   sent last.
+
+`src/tracer/entrypoints/simulator/app.py` is a complete example, and can be told to misbehave
+(`POST /faults`), which is the best way to try your own error handling.
+
+## 5. Rules
+
+In the web app under *Rules*, or `PATCH /api/v1/policy`: how much an approver may approve, from which
+amount two people must agree, how long a plan stays valid, what a late day costs if the order does not
+say, how long a disruption is assumed to last if nobody knows, and the scenarios each plan is tested
+against. Every change is a new version, and every plan records the version it was made under.
+
+## Checklist before going live
+
+- [ ] TLS in front of the API; the database is not reachable from outside.
+- [ ] Secrets come from your secret store as environment variables.
+- [ ] Database backups are running, and a restore was tried. The database holds all state.
+- [ ] A test disruption went through report, approval and execution in your ERP's test system.
+- [ ] `/health/ready` is monitored, and somebody looks at *System* when events are waiting.
+- [ ] If a language model is used: the provider may process your emails. Without one everything works,
+      with simpler texts and keyword-based reading.
+
+## Limits today
+
+- Sign-in is by token. Single sign-on (OIDC, SAML) is not built.
+- Goods are planned in counted units; conversion between units (a pallet of 40) is not used in plans.
+- No production planning: a late component does not delay the product it goes into.
+- If an order had goods of one shipment allocated and a new plan serves it from another, the old
+  inbound allocation is not released automatically.
+- Actual delivery dates are not compared with the predictions yet.

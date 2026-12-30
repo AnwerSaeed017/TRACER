@@ -170,6 +170,8 @@ def find_options(
     """Verified, non-dominated options, best expected total first. Always at least DO_NOTHING."""
     validate_scenarios(scenarios)
     baseline = do_nothing(network, disruption, scenarios)
+    if baseline.worst_total.amount == 0:
+        return (baseline,)  # nothing is late in any scenario
     found = [baseline]
     for strategy in (Strategy.BALANCED, Strategy.NO_SPEND, Strategy.CAUTIOUS):
         solved = planner.solve(network, disruption, scenarios, limits, strategy)

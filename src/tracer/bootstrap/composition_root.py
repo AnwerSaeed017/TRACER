@@ -152,15 +152,27 @@ def dispatch_policy(settings: Settings) -> DispatchPolicy:
 
 def model_providers(settings: Settings) -> tuple[ModelProvider, ...]:
     """The configured model, then its fallback. Empty: everything is deterministic."""
+    return _providers(
+        settings,
+        (settings.agent_llm_provider, settings.agent_llm_model),
+        (settings.fallback_llm_provider, settings.fallback_llm_model),
+    )
+
+
+def judge_providers(settings: Settings) -> tuple[ModelProvider, ...]:
+    """The model that grades explanations in evaluations. Empty: nothing is graded."""
+    judge = settings.judge_llm_provider
+    if judge == settings.agent_llm_provider and not settings.allow_shared_llm_provider:
+        return ()
+    return _providers(settings, (judge, settings.judge_llm_model))
+
+
+def _providers(settings: Settings, *wanted: tuple[str, str]) -> tuple[ModelProvider, ...]:
     known = {
         "groq": (_GROQ_URL, settings.groq_api_key.get_secret_value()),
         "gemini": (_GEMINI_URL, settings.gemini_api_key.get_secret_value()),
         "ollama": (f"{settings.ollama_base_url.rstrip('/')}/v1", "ollama"),
     }
-    wanted = (
-        (settings.agent_llm_provider, settings.agent_llm_model),
-        (settings.fallback_llm_provider, settings.fallback_llm_model),
-    )
     return tuple(
         ModelProvider(name, known[name][0], model, known[name][1])
         for name, model in wanted

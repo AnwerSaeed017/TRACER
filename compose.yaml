@@ -1,0 +1,73 @@
+# The whole system on one machine: docker compose up --build
+#
+# Needs POSTGRES_PASSWORD (URL-safe characters) in the shell or in a .env file next to this one.
+# Everything else in the table of settings in README.md can be set there too.
+# Demo company and a simulated ERP/WMS: docker compose --profile demo up --build
+
+x-tracer: &tracer
+  image: tracer
+  build: .
+  environment: &settings
+    DATABASE_URL: postgresql+asyncpg://tracer:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/tracer
+    WEBHOOK_SOURCES: ${WEBHOOK_SOURCES:-[]}
+    CONNECTORS: ${CONNECTORS:-[]}
+    AGENT_LLM_PROVIDER: ${AGENT_LLM_PROVIDER:-none}
+    AGENT_LLM_MODEL: ${AGENT_LLM_MODEL:-}
+    GROQ_API_KEY: ${GROQ_API_KEY:-}
+    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: tracer
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: tracer
+    volumes: [database:/var/lib/postgresql/data]
+    healthcheck:
+      test: pg_isready -U tracer
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  migrate:
+    <<: *tracer
+    command: sh -c "alembic upgrade head && tracer ontology publish-core"
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *tracer
+    ports: ["127.0.0.1:8000:8000"] # put a TLS proxy in front before anyone else can reach it
+    healthcheck:
+      test: python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready')"
+      interval: 10s
+      start_period: 15s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker: # any number may run: docker compose up --scale worker=3
+    <<: *tracer
+    command: tracer worker
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  simulator:
+    <<: *tracer
+    profiles: [demo]
+    command: uvicorn --factory tracer.entrypoints.simulator.app:create_simulator --host 0.0.0.0 --port 8100
+    environment:
+      SIMULATOR_TOKEN: ${SIMULATOR_TOKEN:-}
+
+  demo-data:
+    <<: *tracer
+    profiles: [demo]
+    command: tracer demo
+    restart: "no"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  database:

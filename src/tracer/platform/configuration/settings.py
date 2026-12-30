@@ -115,6 +115,11 @@ class Settings(BaseSettings):
     agent_llm_model: str = ""
     fallback_llm_provider: ModelProviderName = "none"
     fallback_llm_model: str = ""
+    # Grades explanations in evaluations. From another provider than the model it grades, unless
+    # sharing is allowed here: a model is a lenient judge of its own style.
+    judge_llm_provider: ModelProviderName = "none"
+    judge_llm_model: str = ""
+    allow_shared_llm_provider: bool = False
     groq_api_key: SecretStr = SecretStr("")
     gemini_api_key: SecretStr = SecretStr("")
     ollama_base_url: str = "http://localhost:11434"

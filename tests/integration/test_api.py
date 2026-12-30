@@ -1,8 +1,10 @@
 """The HTTP API as the web app uses it: a case from the report to the carried-out plan, who may
 do what, and that one tenant never sees another's data."""
 
+import json
 from collections.abc import AsyncIterator
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -249,3 +251,12 @@ async def test_operations_show_the_backlog(api: Api) -> None:
     assert after["outbox"] == {}
     assert after["runs"] == {"waiting": 1}
     assert after["reads_signals"] == "keywords"
+
+
+async def test_the_example_in_the_integration_guide_is_accepted(api: Api) -> None:
+    guide = Path("INTEGRATION.md").read_text(encoding="utf-8")  # noqa: ASYNC240
+    example = json.loads(guide.split("```json\n")[1].split("```")[0])
+    admin = await api.token(Role.ADMIN, "Ada")
+    report = await api.call(admin, "POST", "/api/v1/master-data", json=example)
+    assert report["problems"] == []
+    assert report["created"] == len(example["entities"]) + len(example["relations"])

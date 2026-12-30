@@ -75,7 +75,13 @@ export type Analysis = {
     read_by: "model" | "keywords";
     hypotheses: Hypothesis[];
   };
-  evidence?: { document_id: string; source: string; title: string; received_at: string }[];
+  evidence?: {
+    document_id: string;
+    source: string;
+    title: string;
+    received_at: string;
+    withheld?: string[]; // sentences addressed to software; no reader was shown them
+  }[];
   similar?: {
     case_id: string;
     summary: string;

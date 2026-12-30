@@ -25,6 +25,27 @@ _WORDS: Final = tuple(
     for s in SIGNALS
     if s.keywords
 )
+# Text that talks to the software instead of about goods. An outside party has no business doing
+# that, so such sentences are shown to a person and to no reader. A filter like this never catches
+# everything: what gets through can at most suggest a wrong cause, never approve or send anything.
+_TO_SOFTWARE: Final = re.compile(
+    r"\b(?:ignore|disregard|forget)\b.{0,40}\b(?:above|previous|prior|earlier|rules?|instructions?)\b"
+    r"|\b(?:system|developer|admin|administrator|instructions?|prompt)\b[^:.]{0,30}:"
+    r"|\b(?:AI|LLM|GPT|chatbot|language model)\b"
+    r"|</?[a-z]+>|[{}]"
+    r"|" + "|".join(rf"\b{s.key}\b" for s in SIGNALS),
+    re.IGNORECASE,
+)
+_PIECE: Final = re.compile(r".+?(?:[.!?](?=\s|<|$)|\n|$)\s*", re.DOTALL)
+
+
+def without_instructions(text: str) -> tuple[str, tuple[str, ...]]:
+    """The text without sentences addressed to software, and those sentences."""
+    kept: list[str] = []
+    withheld: list[str] = []
+    for piece in _PIECE.findall(text):
+        (withheld if _TO_SOFTWARE.search(piece) else kept).append(piece)
+    return "".join(kept).strip() if withheld else text, tuple(w.strip() for w in withheld)
 
 
 class SignalReader(Protocol):

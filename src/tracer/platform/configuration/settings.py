@@ -57,6 +57,20 @@ class WebhookSource(BaseModel):
         return value
 
 
+class Connector(BaseModel):
+    """Where one tenant's ERP or WMS takes operations (see execution's http_connector)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    tenant_id: UUID
+    target: Literal["erp", "wms"]
+    base_url: str = Field(pattern=r"^https?://")
+    token: SecretStr
+
+
+ModelProviderName = Literal["none", "groq", "gemini", "ollama"]
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
@@ -91,6 +105,25 @@ class Settings(BaseSettings):
     webhook_sources: tuple[WebhookSource, ...] = ()
     webhook_tolerance_seconds: int = Field(default=300, ge=30, le=900)
     webhook_max_body_bytes: int = Field(default=262_144, ge=1024, le=5_242_880)
+
+    # JSON: [{"tenant_id": "<uuid>", "target": "erp", "base_url": "https://...", "token": "..."}]
+    connectors: tuple[Connector, ...] = ()
+    connector_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
+
+    # "none": every step uses its deterministic way. A model only reads signals and writes texts.
+    agent_llm_provider: ModelProviderName = "none"
+    agent_llm_model: str = ""
+    fallback_llm_provider: ModelProviderName = "none"
+    fallback_llm_model: str = ""
+    groq_api_key: SecretStr = SecretStr("")
+    gemini_api_key: SecretStr = SecretStr("")
+    ollama_base_url: str = "http://localhost:11434"
+    llm_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
+    llm_daily_token_budget: int = Field(default=200_000, ge=0)
+
+    planner_time_limit_seconds: float = Field(default=5.0, gt=0, le=60)
+    workflow_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
+    web_dir: Path = Path("apps/web/dist")  # the built web app, served if it exists
 
     @field_validator("webhook_sources")
     @classmethod

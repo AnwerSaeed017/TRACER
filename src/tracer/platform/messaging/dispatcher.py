@@ -23,8 +23,6 @@ someone replays it: deliberately, because delivering them out of order could be 
 acknowledgement redelivers the event; handlers must be idempotent (see ``consumer.py``).
 """
 
-import asyncio
-import contextlib
 import logging
 import random
 from collections.abc import Callable, Sequence
@@ -137,15 +135,6 @@ class OutboxDispatcher:
         for event in claimed:
             await self.deliver(event)
         return len(claimed)
-
-    async def run(self, stop: asyncio.Event, poll_interval: timedelta) -> None:
-        logger.info("outbox worker started", extra={"worker": self._worker_id})
-        while not stop.is_set():
-            if await self.dispatch_once() == 0:
-                # Idle: sleep until the next poll, but wake at once if asked to stop.
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(stop.wait(), poll_interval.total_seconds())
-        logger.info("outbox worker stopped", extra={"worker": self._worker_id})
 
     # ---------------------------------------------------------------- claim
 

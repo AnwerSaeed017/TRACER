@@ -20,7 +20,6 @@ from typing import Final
 from tracer.modules.reasoning.domain.network import (
     Disruption,
     Flow,
-    Lot,
     Network,
     Order,
     SourceKind,
@@ -209,7 +208,7 @@ def evaluate(
             why = f"{offer.label} delivers in {offer.lead_time_days} d"
         arrives[flow.order_id].append((at, why))
 
-    capacity = _capacities(network, lots)
+    capacity = capacities(network)
     for (kind, source, product), quantity in used.items():
         if quantity > capacity.get((kind, source, product), ZERO):
             violations.append(
@@ -236,9 +235,9 @@ def evaluate(
     )
 
 
-def _capacities(
-    network: Network, lots: Mapping[str, Lot]
-) -> dict[tuple[SourceKind, str, str], Decimal]:
+def capacities(network: Network) -> dict[tuple[SourceKind, str, str], Decimal]:
+    """How much each source has to give, per product."""
+    lots = {lot.id: lot for lot in network.lots}
     capacity = {(SourceKind.LOT, i, lot.product_id): lot.quantity for i, lot in lots.items()}
     known = {o.id for o in network.orders}
     for r in network.reservations:  # promised to orders outside this network: not ours to give

@@ -1,5 +1,6 @@
 """Reading a stored document as text: what a person would see, not how it was transported."""
 
+import hashlib
 import json
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -8,8 +9,13 @@ from typing import Any, Final
 
 from tracer.modules.ingestion.application.email_intake import EMAIL_MEDIA_TYPE, EmailParser
 from tracer.modules.ingestion.application.ports import IngestionUnitOfWork
-from tracer.modules.ingestion.domain.source_document import SourceDocument, SourceDocumentId
+from tracer.modules.ingestion.domain.source_document import (
+    Channel,
+    SourceDocument,
+    SourceDocumentId,
+)
 from tracer.platform.messaging.envelope import MessageContext
+from tracer.shared.clock import Clock
 from tracer.shared.identifiers import TenantId
 
 MAX_TEXT_CHARACTERS: Final = 100_000
@@ -54,6 +60,39 @@ class DocumentReader:
             text[:MAX_TEXT_CHARACTERS],
             document.received_at,
         )
+
+
+class DocumentArchive:
+    """Keeps files that are evidence but not reports, such as master-data imports."""
+
+    def __init__(
+        self, unit_of_work: Callable[[MessageContext], IngestionUnitOfWork], clock: Clock
+    ) -> None:
+        self._unit_of_work = unit_of_work
+        self._clock = clock
+
+    async def store(
+        self, tenant_id: TenantId, *, source_name: str, media_type: str, content: bytes
+    ) -> SourceDocumentId:
+        """The document's id. The same content again is the same document."""
+        async with self._unit_of_work(MessageContext()) as uow:
+            known = await uow.documents.find_same_content(
+                tenant_id, hashlib.sha256(content).hexdigest()
+            )
+            if known is not None:
+                return known
+            document = SourceDocument(
+                id=SourceDocumentId.new(),
+                tenant_id=tenant_id,
+                channel=Channel.IMPORT,
+                source_name=source_name,
+                media_type=media_type,
+                content=content,
+                received_at=self._clock.now(),
+            )
+            await uow.documents.add(document)
+            await uow.commit()
+        return document.id
 
 
 def _json_text(content: bytes) -> tuple[str, str]:

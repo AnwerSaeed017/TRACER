@@ -13,11 +13,13 @@ Old versions stay resolvable forever, so facts validated under them remain expla
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from tracer.modules.knowledge.application.ports import OntologyUnitOfWork
 from tracer.modules.knowledge.domain.compatibility import incompatibilities
+from tracer.modules.knowledge.domain.core_ontology import CORE_ONTOLOGY
 from tracer.modules.knowledge.domain.ontology import (
+    CORE_PACKAGE_KEY,
     TENANT_PACKAGE_KEY,
     OntologyError,
     OntologyPackageId,
@@ -65,6 +67,30 @@ class OntologyRegistry:
             await uow.ontology.add(package)
             await uow.commit()
         return PublishResult(package, created=True)
+
+    async def adopt_core(
+        self, tenant_id: TenantId, *, namespace: str, published_by: str
+    ) -> PublishResult:
+        """Give a tenant the current core ontology: a first, empty package of its own, or the
+        next version of what it has with the core it pins replaced. Safe to repeat."""
+        core = await self.publish(CORE_ONTOLOGY, published_by=published_by)
+        async with self._unit_of_work() as uow:
+            own = await uow.ontology.latest(TENANT_PACKAGE_KEY, tenant_id)
+            kept = []
+            for pinned in own.content.depends_on if own else ():
+                package = await uow.ontology.get(pinned)
+                if package is not None and package.content.key != CORE_PACKAGE_KEY:
+                    kept.append(pinned)
+        content = PackageContent(
+            key=TENANT_PACKAGE_KEY,
+            scope=PackageScope.TENANT,
+            namespace=namespace,
+            tenant_id=tenant_id,
+            depends_on=(core.package.id,),
+        )
+        if own is not None:
+            content = replace(own.content, depends_on=(core.package.id, *kept))
+        return await self.publish(content, published_by=published_by)
 
     async def resolve(self, package_id: OntologyPackageId) -> ResolvedOntology:
         async with self._unit_of_work() as uow:

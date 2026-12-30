@@ -52,6 +52,15 @@ async def _ensure_database(base_url: str, name: str) -> None:
         await engine.dispose()
 
 
+class _SecretUrl(str):
+    """pytest prints fixture values when a test fails; this one contains a password."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "<database url>"
+
+
 @pytest.fixture(scope="session")
 def test_database_url(worker_id: str) -> str:
     url = _TestEnvironment().test_database_url
@@ -62,10 +71,10 @@ def test_database_url(worker_id: str) -> str:
     if not database.endswith(REQUIRED_SUFFIX):
         pytest.fail(f"refusing to run: test database name must end in {REQUIRED_SUFFIX!r}")
     if worker_id == "master":  # not running in parallel
-        return value
+        return _SecretUrl(value)
     own = f"{database.removesuffix(REQUIRED_SUFFIX)}_{worker_id}{REQUIRED_SUFFIX}"
     asyncio.run(_ensure_database(value, own))
-    return make_url(value).set(database=own).render_as_string(hide_password=False)
+    return _SecretUrl(make_url(value).set(database=own).render_as_string(hide_password=False))
 
 
 @pytest.fixture
@@ -99,6 +108,7 @@ async def migrated(alembic_config: Config, engine: AsyncEngine) -> None:
 
 # Every table the application writes. Each test that uses `sessions` starts from empty tables.
 APPLICATION_TABLES = (
+    "workflow_runs, workflow_steps, case_analyses, model_calls, "
     "execution_attempts, recovery_plans, supply_holds, episodes, passages, "
     "tenant_policies, api_tokens, tenants, "
     "outbox_events, processed_events, disruption_cases, inbox_messages, source_documents, "

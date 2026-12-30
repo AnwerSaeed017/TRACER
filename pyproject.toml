@@ -120,6 +120,38 @@ modules = [
 ]
 
 [[tool.importlinter.contracts]]
+name = "Only orchestration uses other modules, and nobody uses orchestration"
+type = "forbidden"
+source_modules = [
+    "tracer.modules.ingestion",
+    "tracer.modules.knowledge",
+    "tracer.modules.reasoning",
+    "tracer.modules.supply_chain",
+    "tracer.modules.decisioning",
+    "tracer.modules.execution",
+    "tracer.modules.governance",
+    "tracer.modules.memory",
+    "tracer.modules.retrieval",
+]
+forbidden_modules = ["tracer.modules.orchestration"]
+
+[[tool.importlinter.contracts]]
+name = "Orchestration uses use cases and domains, never another module's adapters"
+type = "forbidden"
+source_modules = ["tracer.modules.orchestration"]
+forbidden_modules = [
+    "tracer.modules.ingestion.adapters",
+    "tracer.modules.knowledge.adapters",
+    "tracer.modules.reasoning.adapters",
+    "tracer.modules.supply_chain.adapters",
+    "tracer.modules.decisioning.adapters",
+    "tracer.modules.execution.adapters",
+    "tracer.modules.governance.adapters",
+    "tracer.modules.memory.adapters",
+    "tracer.modules.retrieval.adapters",
+]
+
+[[tool.importlinter.contracts]]
 name = "Shared kernel and domain models are pure Python"
 type = "forbidden"
 source_modules = ["tracer.shared", "tracer.modules.*.domain"]

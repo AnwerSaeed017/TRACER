@@ -19,6 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.support import T0, WEBHOOK_SOURCE, report_command, signed_headers, webhook_settings
 from tracer.bootstrap.composition_root import Container, build_container, dispatch_policy
 from tracer.entrypoints.http.app import create_app
+from tracer.modules.supply_chain.adapters.messaging.report_consumer import (
+    DisruptionReportConsumer,
+)
 from tracer.modules.supply_chain.adapters.persistence.models import DisruptionCaseRecord
 from tracer.modules.supply_chain.adapters.persistence.unit_of_work import (
     SqlAlchemySupplyChainUnitOfWork,
@@ -28,6 +31,7 @@ from tracer.modules.supply_chain.domain.values import DisruptionKind
 from tracer.platform.messaging.dispatcher import EventHandler, OutboxDispatcher, Outcome
 from tracer.platform.messaging.envelope import EventEnvelope, MessageContext
 from tracer.platform.messaging.models import OutboxEventRecord, OutboxStatus
+from tracer.platform.worker_loop import work_until_stopped
 from tracer.shared.clock import FrozenClock
 from tracer.shared.identifiers import EvidenceId, TenantId
 
@@ -55,6 +59,10 @@ async def container(
     container = build_container(settings, clock, worker_id="worker-a", jitter=no_jitter)
     yield container
     await container.aclose()
+
+
+def report_consumer(container: Container) -> EventHandler:
+    return next(h for h in container.event_handlers if isinstance(h, DisruptionReportConsumer))
 
 
 def dispatcher(
@@ -201,7 +209,7 @@ async def test_a_crash_after_the_consumer_commits_loses_nothing_and_duplicates_n
 
     # 1-3. Worker A claims the event and the consumer commits a new case ...
     [claimed] = await worker_a.claim_batch()
-    [consumer] = container.event_handlers
+    consumer = report_consumer(container)
     await consumer.handle(claimed.envelope)
     assert len(await cases(sessions)) == 1
     # 4. ... then worker A dies before acknowledging. The event is still "processing".
@@ -234,7 +242,7 @@ async def test_a_failure_before_the_consumer_commits_is_retried_and_applied_once
     container: Container, sessions: async_sessionmaker[AsyncSession], clock: FrozenClock
 ) -> None:
     await receive(container, "evt-blip", TenantId.new())
-    flaky = FailingFirst(container.event_handlers[0])
+    flaky = FailingFirst(report_consumer(container))
     worker = dispatcher(container, "worker-a", (flaky,))
 
     assert await worker.dispatch_once() == 1
@@ -318,7 +326,7 @@ async def test_retries_stop_after_the_maximum_attempts(
     container: Container, sessions: async_sessionmaker[AsyncSession], clock: FrozenClock
 ) -> None:
     await receive(container, "evt-always-fails", TenantId.new())
-    worker = dispatcher(container, "worker-a", (FailingFirst(container.event_handlers[0], 99),))
+    worker = dispatcher(container, "worker-a", (FailingFirst(report_consumer(container), 99),))
 
     for _ in range(3):  # outbox_max_attempts=3 in this test's settings
         clock.advance(timedelta(minutes=10))
@@ -417,7 +425,9 @@ async def test_the_worker_loop_processes_events_and_stops_cleanly(
     await receive(container, "evt-loop", TenantId.new())
     stop = asyncio.Event()
     worker = asyncio.create_task(
-        container.outbox_dispatcher.run(stop, poll_interval=timedelta(milliseconds=20))
+        work_until_stopped(
+            "outbox", container.outbox_dispatcher.dispatch_once, stop, timedelta(milliseconds=20)
+        )
     )
     # Wait for the condition that is asserted below (both events published), not merely for
     # the case to exist: the case's own event is published on the worker's next pass.

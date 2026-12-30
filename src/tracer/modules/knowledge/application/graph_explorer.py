@@ -22,6 +22,7 @@ from tracer.modules.knowledge.domain.assertions import (
     Assertion,
     AssertionId,
     AssertionStatus,
+    Evidence,
 )
 from tracer.modules.knowledge.domain.identity import GraphNodeId
 from tracer.modules.knowledge.domain.nodes import GraphNode
@@ -125,6 +126,13 @@ class GraphExplorer:
                 frontier = reached
             nodes = await uow.nodes.get_many(tenant_id, depth.keys())
         return Subgraph(nodes, tuple(edges.values()), reached_by, depth, truncated)
+
+    async def evidence(
+        self, tenant_id: TenantId, assertion_ids: Collection[AssertionId]
+    ) -> dict[AssertionId, tuple[Evidence, ...]]:
+        """Why these edges are believed."""
+        async with self._unit_of_work() as uow:
+            return await uow.assertions.evidence_for(tenant_id, assertion_ids)
 
 
 def _sides(

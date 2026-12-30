@@ -1,0 +1,631 @@
+"""The steps of one disruption case. Each is a use case of its own: safe to run again after a
+crash, and free of any workflow framework (LangGraph only decides which one runs next).
+
+    assess       what is hit, and what happens if nobody acts          (graph + deduction)
+    investigate  why, how sure, and what happened last time            (retrieval + abduction)
+    plan         what could be done, verified, as a plan to approve    (optimiser + checker)
+    explain      the case in words, from the facts above               (context compiler + model)
+    decide       wait until a person has approved, or closed the case
+    execute      check again on fresh data, reserve, carry out         (holds + executor)
+    learn        remember how it ended                                 (episodic memory)
+
+A model is used in two places only, reading signals and writing the explanation, and both work
+without it. No model output reaches a quantity, a cost, a limit, an approval or an action.
+"""
+
+import asyncio
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import timedelta
+from decimal import Decimal
+from enum import StrEnum
+from typing import Any, Final, Protocol
+
+from tracer.modules.decisioning.application.recovery_plans import RecoveryPlans
+from tracer.modules.decisioning.application.supply_holds import SupplyHolds, SupplyTakenError
+from tracer.modules.decisioning.domain.recovery_plan import RecoveryPlan
+from tracer.modules.decisioning.domain.values import MAX_ACTIONS, PlanContent, PlanStatus
+from tracer.modules.execution.application.plan_executor import ExecutionResult, PlanExecutor
+from tracer.modules.knowledge.application.assertion_ledger import AssertionLedger, Statement
+from tracer.modules.knowledge.application.entity_registry import EntityRegistry
+from tracer.modules.knowledge.domain.assertions import Evidence
+from tracer.modules.knowledge.domain.identity import ExternalIdentifier
+from tracer.modules.memory.application.episodic_memory import EpisodicMemory
+from tracer.modules.memory.domain.episode import Episode
+from tracer.modules.orchestration.application.actions import (
+    actions_for,
+    holds_for,
+    request_for,
+)
+from tracer.modules.orchestration.application.narrative import (
+    ExplanationWriter,
+    explain,
+)
+from tracer.modules.orchestration.application.signals import (
+    KeywordSignalReader,
+    SignalReader,
+    structural_signals,
+)
+from tracer.modules.orchestration.application.situation import (
+    OWN_SYSTEM,
+    Situation,
+    SituationBuilder,
+)
+from tracer.modules.orchestration.application.views import (
+    diagnosis_view,
+    flows_from,
+    limits_from,
+    limits_view,
+    option_view,
+    outcome_view,
+    situation_view,
+)
+from tracer.modules.reasoning.domain.abduction import diagnose
+from tracer.modules.reasoning.domain.counterfactual import attribute
+from tracer.modules.reasoning.domain.recovery import (
+    Limits,
+    Option,
+    RecoveryPlanner,
+    Scenario,
+    Strategy,
+    assess,
+    check,
+    do_nothing,
+    find_options,
+)
+from tracer.modules.retrieval.application.evidence_index import EvidenceIndex, Question
+from tracer.modules.retrieval.domain.context import (
+    CompiledContext,
+    ContextItem,
+    ContextOverflowError,
+    compile_context,
+)
+from tracer.modules.supply_chain.application.cases import DisruptionCases
+from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
+from tracer.modules.supply_chain.domain.values import (
+    AffectedEntities,
+    CaseResolution,
+    CaseStatus,
+    ResolutionOutcome,
+)
+from tracer.shared.clock import Clock
+from tracer.shared.errors import BusinessRuleError
+from tracer.shared.identifiers import (
+    CustomerOrderId,
+    DisruptionCaseId,
+    ProductId,
+    ShipmentId,
+    SupplierId,
+    TenantId,
+)
+
+logger = logging.getLogger("tracer.workflow")
+
+MAX_PASSAGES: Final = 12
+CONTEXT_TOKENS: Final = 3000
+_AFFECTED_TYPES: Final = {
+    "SUPPLIER", "SHIPMENT", "PRODUCT", "PORT", "CARRIER", "WAREHOUSE", "FACTORY"
+}  # fmt: skip
+NO_LIMITS: Final = Limits()
+
+
+class Step(StrEnum):
+    ASSESS = "assess"
+    INVESTIGATE = "investigate"
+    PLAN = "plan"
+    EXPLAIN = "explain"
+    DECIDE = "decide"
+    EXECUTE = "execute"
+    LEARN = "learn"
+    END = "end"
+
+
+class AnalysisStore(Protocol):
+    async def read(self, tenant_id: TenantId, case_id: DisruptionCaseId) -> dict[str, Any]: ...
+
+    async def save(
+        self, tenant_id: TenantId, case_id: DisruptionCaseId, sections: Mapping[str, Any]
+    ) -> None:
+        """Replace these sections and keep the others."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class CaseServices:
+    """Everything the steps use. Built once, in the composition root."""
+
+    cases: DisruptionCases
+    situations: SituationBuilder
+    evidence: EvidenceIndex
+    memory: EpisodicMemory
+    planner: RecoveryPlanner
+    plans: RecoveryPlans
+    holds: SupplyHolds
+    executor: PlanExecutor
+    registry: EntityRegistry
+    ledger: AssertionLedger
+    analyses: AnalysisStore
+    clock: Clock
+    signal_reader: SignalReader | None = None  # None: keywords only
+    explanation_writer: ExplanationWriter | None = None  # None: template only
+
+
+class CaseWorkflow:
+    def __init__(self, services: CaseServices) -> None:
+        self._s = services
+
+    # ----------------------------------------------------------------- assess
+
+    async def assess(self, tenant: TenantId, case_id: DisruptionCaseId) -> Step:
+        case = await self._s.cases.get(tenant, case_id)
+        if not case.is_open:
+            return Step.END
+        situation = await self._s.situations.build(case)
+        baseline = do_nothing(situation.network, situation.disruption, _scenarios(situation))
+        attributions = attribute(situation.network, situation.disruption)
+        await self._note_disruption(case, situation)
+        await self._s.cases.investigate(tenant, case_id, _affected(situation, baseline))
+        await self._s.analyses.save(
+            tenant,
+            case_id,
+            {
+                "situation": situation_view(situation),
+                "impact": outcome_view(baseline.likely, attributions),
+            },
+        )
+        return Step.INVESTIGATE
+
+    async def _note_disruption(self, case: DisruptionCase, situation: Situation) -> None:
+        """The disruption becomes part of the graph, so later cases can find it. Only what the
+        report *names* is stated; what merely depends on it is derived when needed."""
+        named = [n for n in situation.named if n.type_key in _AFFECTED_TYPES]
+        if not named:
+            return
+        node = await self._s.registry.register(
+            case.tenant_id,
+            type_key="DISRUPTION",
+            display_name=case.summary[:300],
+            properties={"kind": case.kind.value},
+            identifiers=[ExternalIdentifier(OWN_SYSTEM, str(case.id))],
+        )
+        sources = [Evidence(e) for e in sorted(case.evidence_ids, key=str)]
+        for target in named:
+            await self._s.ledger.assert_fact(
+                case.tenant_id,
+                Statement(
+                    relation_key="AFFECTS",
+                    source_id=node.node.id,
+                    target_id=target.id,
+                    evidence=sources,
+                    properties={},
+                    valid_from=case.detected_at,
+                ),
+            )
+
+    # ------------------------------------------------------------ investigate
+
+    async def investigate(self, tenant: TenantId, case_id: DisruptionCaseId) -> Step:
+        case = await self._s.cases.get(tenant, case_id)
+        situation = await self._s.situations.build(case)
+        related = await self._s.situations.related_reports(situation)
+        near = {**dict.fromkeys(related, 1), **dict.fromkeys(case.evidence_ids, 0)}
+        question = " ".join([case.summary, *(n.display_name for n in situation.named)])
+        passages = await self._s.evidence.search(
+            tenant, Question(text=question, near=near), limit=MAX_PASSAGES
+        )
+        # Only reports about this disruption's parties say something about its cause; a passage
+        # that merely shares words with it (another port's strike) must not.
+        relevant = [p for p in passages if p.document_id in near]
+        read_by = "keywords"
+        observations = await KeywordSignalReader().read(relevant)
+        if self._s.signal_reader is not None and relevant:
+            try:
+                observations = await self._s.signal_reader.read(relevant)
+                read_by = "model"
+            except Exception as error:  # the keyword reading stands
+                logger.warning("signal model failed", extra={"error": type(error).__name__})
+        diagnosis = diagnose(case.kind.value, [*observations, *structural_signals(situation)])
+        similar = await self._s.memory.similar(
+            tenant,
+            kind=case.kind.value,
+            cause=diagnosis.cause,
+            entity_ids=situation.entity_ids,
+            now=self._s.clock.now(),
+        )
+        await self._s.analyses.save(
+            tenant,
+            case_id,
+            {
+                "diagnosis": diagnosis_view(diagnosis) | {"read_by": read_by},
+                "evidence": [
+                    {
+                        "document_id": str(p.document_id),
+                        "source": p.source_name,
+                        "title": p.title,
+                        "text": p.text,
+                        "received_at": p.received_at.isoformat(),
+                        "distance": near.get(p.document_id),
+                    }
+                    for p in passages
+                ],
+                "similar": [
+                    {
+                        "case_id": str(r.episode.case_id),
+                        "summary": r.episode.summary,
+                        "succeeded": r.episode.succeeded,
+                        "strategy": r.episode.strategy,
+                        "actions": sorted(r.episode.actions),
+                        "happened_at": r.episode.happened_at.isoformat(),
+                        "because": list(r.because),
+                    }
+                    for r in similar
+                    if r.episode.case_id != case_id
+                ],
+            },
+        )
+        return Step.PLAN
+
+    # ------------------------------------------------------------------- plan
+
+    async def plan(
+        self,
+        tenant: TenantId,
+        case_id: DisruptionCaseId,
+        *,
+        limits: Limits | None = None,
+        because: str | None = None,
+    ) -> Step:
+        """Find options with fresh data and propose the best one. ``limits`` None: as before."""
+        case = await self._s.cases.get(tenant, case_id)
+        if not case.is_open:
+            return Step.END
+        analysis = await self._s.analyses.read(tenant, case_id)
+        plan = await self._s.plans.for_case(tenant, case_id)
+        proposal = analysis.get("proposal")
+        if (
+            plan is not None and proposal is not None and limits is None and because is None
+            and plan.status in (PlanStatus.VALIDATED, PlanStatus.APPROVED)
+            and proposal["fingerprint"] == plan.fingerprint
+        ):  # fmt: skip
+            return Step.EXPLAIN  # this step already ran before a crash
+        if limits is None:
+            limits = limits_from(analysis["options"]["limits"]) if "options" in analysis else None
+        limits = limits or NO_LIMITS
+        situation = await self._s.situations.build(case)
+        options = await asyncio.to_thread(
+            find_options, self._s.planner, situation.network, situation.disruption,
+            _scenarios(situation), limits,
+        )  # fmt: skip
+        views = []
+        for i, option in enumerate(options):
+            views.append(option_view(option, actions_for(option, situation), recommended=i == 0))
+        await self._s.analyses.save(
+            tenant,
+            case_id,
+            {
+                "situation": situation_view(situation),
+                "options": {
+                    "computed_at": self._s.clock.now().isoformat(),
+                    "limits": limits_view(limits),
+                    "because": because,
+                    "items": views,
+                },
+            },
+        )
+        await self.propose(case, situation, options[0], limits)
+        return Step.EXPLAIN
+
+    async def choose(self, tenant: TenantId, case_id: DisruptionCaseId, strategy: Strategy) -> None:
+        """Propose another of the stored options. It is checked again on today's data first."""
+        case = await self._s.cases.get(tenant, case_id)
+        analysis = await self._s.analyses.read(tenant, case_id)
+        stored = analysis.get("options", {"items": []})
+        item = next((o for o in stored["items"] if o["strategy"] == strategy.value), None)
+        if item is None:
+            raise BusinessRuleError(f"there is no '{strategy}' option for this case")
+        situation = await self._s.situations.build(case)
+        limits = limits_from(stored["limits"])
+        option, problems = _recheck(situation, item, limits)
+        if problems:
+            raise BusinessRuleError(
+                "this option is no longer possible, plan again: " + "; ".join(problems)
+            )
+        await self.propose(case, situation, option, limits)
+
+    async def propose(
+        self, case: DisruptionCase, situation: Situation, option: Option, limits: Limits
+    ) -> None:
+        actions = actions_for(option, situation)
+        if not actions:  # nothing is late and nothing needs doing: a person may close the case
+            await self._s.plans.withdraw(case.tenant_id, case.id, "no action is needed any more")
+            await self._s.analyses.save(case.tenant_id, case.id, {"proposal": None})
+            return
+        if len(actions) > MAX_ACTIONS:
+            raise BusinessRuleError(f"this plan needs {len(actions)} actions; split the case")
+        baseline = do_nothing(situation.network, situation.disruption, _scenarios(situation))
+        now = self._s.clock.now()
+        content = PlanContent(
+            actions=actions,
+            estimated_cost=option.spend,
+            rationale=_rationale(option, baseline),
+            evidence_ids=case.evidence_ids,
+            valid_until=now + timedelta(hours=situation.policy.plan_valid_hours),
+            policy_version=situation.policy_version,
+        )
+        plan = await self._s.plans.propose(
+            case.tenant_id, case.id, content, check(option, baseline, limits)
+        )
+        view = option_view(option, actions, recommended=False)
+        await self._s.analyses.save(
+            case.tenant_id,
+            case.id,
+            {
+                "proposal": view
+                | {
+                    "plan_id": str(plan.id),
+                    "fingerprint": plan.fingerprint,
+                    "limits": limits_view(limits),
+                    "late_orders_if_nothing": len(baseline.likely.late_orders),
+                },
+                "execution": None,
+            },
+        )
+
+    # ---------------------------------------------------------------- explain
+
+    async def explain(self, tenant: TenantId, case_id: DisruptionCaseId) -> Step:
+        analysis = await self._s.analyses.read(tenant, case_id)
+        facts = _facts(analysis)
+        context: CompiledContext | None = None
+        try:
+            context = compile_context(
+                critical=facts,
+                ranked=[
+                    ContextItem(f"{e['title']}: {e['text']}", e["document_id"], untrusted=True)
+                    for e in analysis["evidence"]
+                ],
+                max_tokens=CONTEXT_TOKENS,
+            )
+        except ContextOverflowError:
+            logger.warning("facts exceed the context budget", extra={"case_id": str(case_id)})
+        written = await explain(
+            self._s.explanation_writer,
+            context,
+            [f"{f.text} [F{i}]" for i, f in enumerate(facts, start=1)],
+        )
+        await self._s.analyses.save(
+            tenant,
+            case_id,
+            {
+                "explanation": {
+                    "text": written.text,
+                    "written_by": written.written_by,
+                    "rejected_because": written.rejected_because,
+                    "sources": {
+                        k: {"text": v.text, "source": v.source, "untrusted": v.untrusted}
+                        for k, v in (context.sources if context else {}).items()
+                    },
+                    "omitted": context.omitted if context else None,
+                    "context_tokens": context.estimated_tokens if context else None,
+                }
+            },
+        )
+        return Step.DECIDE
+
+    # ----------------------------------------------------------------- decide
+
+    async def decide(self, tenant: TenantId, case_id: DisruptionCaseId) -> Step:
+        """What the case is waiting for is read from the domain, never from a message: a lost,
+        late or repeated wake-up cannot execute anything that was not approved."""
+        case = await self._s.cases.get(tenant, case_id)
+        if not case.is_open:
+            await self._s.holds.release(tenant, case_id)
+            return Step.END
+        plan = await self._s.plans.for_case(tenant, case_id)
+        approved = plan is not None and plan.status is PlanStatus.APPROVED
+        return Step.EXECUTE if approved else Step.DECIDE
+
+    # ---------------------------------------------------------------- execute
+
+    async def execute(self, tenant: TenantId, case_id: DisruptionCaseId) -> tuple[Step, str | None]:
+        """The next step, and why planning must start again if it must."""
+        case = await self._s.cases.get(tenant, case_id)
+        plan = await self._s.plans.for_case(tenant, case_id)
+        if plan is None or plan.status is not PlanStatus.APPROVED or not case.is_open:
+            return Step.DECIDE, None
+        analysis = await self._s.analyses.read(tenant, case_id)
+        proposal = analysis.get("proposal")
+        if proposal is None or proposal["fingerprint"] != plan.fingerprint:
+            return Step.PLAN, "the approved plan's details were not found"
+        attempts = await self._s.executor.attempts(tenant, plan.id)
+        if not any(a.plan_fingerprint == plan.fingerprint for a in attempts):
+            # Nothing sent yet: the world may have moved since the plan was made.
+            problem = await self._reserve(case, plan, proposal)
+            if problem is not None:
+                return Step.PLAN, problem
+        report = await self._s.executor.execute(
+            tenant,
+            plan.id,
+            plan.fingerprint,
+            [request_for(i, a) for i, a in enumerate(plan.content.actions)],
+        )
+        if report.result is ExecutionResult.REVERSED:
+            await self._s.holds.release(tenant, case_id)
+        await self._s.analyses.save(
+            tenant,
+            case_id,
+            {
+                "execution": {
+                    "result": report.result.value,
+                    "problem": report.problem,
+                    "at": self._s.clock.now().isoformat(),
+                }
+            },
+        )
+        if report.result is ExecutionResult.NEEDS_ATTENTION:
+            return Step.DECIDE, None
+        return Step.LEARN, None
+
+    async def _reserve(
+        self, case: DisruptionCase, plan: RecoveryPlan, proposal: Mapping[str, Any]
+    ) -> str | None:
+        situation = await self._s.situations.build(case)
+        option, problems = _recheck(situation, proposal, limits_from(proposal["limits"]))
+        if not problems and option.spend != plan.content.estimated_cost:
+            problems = (
+                f"the cost is now {option.spend}, approved was {plan.content.estimated_cost}",
+            )
+        if problems:
+            return "the data changed after the approval: " + "; ".join(problems)
+        try:
+            await self._s.holds.acquire(
+                case.tenant_id, case.id, holds_for(option), situation.capacity
+            )
+        except SupplyTakenError as error:
+            return str(error)
+        return None
+
+    # ------------------------------------------------------------------ learn
+
+    async def learn(self, tenant: TenantId, case_id: DisruptionCaseId) -> Step:
+        case = await self._s.cases.get(tenant, case_id)
+        plan = await self._s.plans.for_case(tenant, case_id)
+        analysis = await self._s.analyses.read(tenant, case_id)
+        proposal, execution = analysis["proposal"], analysis["execution"]
+        done = execution["result"] == ExecutionResult.COMPLETED
+        summary = (
+            f"{proposal['strategy'].replace('_', ' ')} plan "
+            f"{'carried out' if done else 'could not be carried out'}: "
+            + "; ".join(a["description"] for a in proposal["actions"])
+        )
+        entity_ids = frozenset(n["id"] for n in analysis["situation"]["named"]) | {
+            f[1] for f in proposal["flows"]
+        }
+        await self._s.memory.remember(
+            Episode(
+                case_id=case_id,
+                tenant_id=tenant,
+                kind=case.kind.value,
+                cause=analysis["diagnosis"]["cause"],
+                entity_ids=entity_ids,
+                actions=frozenset(a["parameters"]["operation"] for a in proposal["actions"]),
+                strategy=proposal["strategy"],
+                succeeded=done,
+                predicted_cost=Decimal(proposal["expected_total"]["amount"]),
+                predicted_late_orders=proposal["likely"]["late_orders"],
+                late_orders_if_nothing=proposal["late_orders_if_nothing"],
+                currency=proposal["spend"]["currency"],
+                summary=summary[:2000],
+                happened_at=self._s.clock.now(),
+            )
+        )
+        if not done:
+            return Step.DECIDE  # a person decides what to try next
+        if case.status is CaseStatus.INVESTIGATING and plan is not None and plan.approval:
+            await self._s.cases.resolve(
+                tenant,
+                case_id,
+                CaseResolution(ResolutionOutcome.RECOVERED, summary[:2000], plan.id),
+                by=plan.approval.approved_by,
+            )
+        return Step.END
+
+
+# --------------------------------------------------------------------- pure helpers
+
+
+def _scenarios(situation: Situation) -> tuple[Scenario, ...]:
+    return tuple(Scenario(*s) for s in situation.policy.scenarios)
+
+
+def _affected(situation: Situation, baseline: Option) -> AffectedEntities:
+    network = situation.network
+    return AffectedEntities(
+        supplier_ids=frozenset(
+            SupplierId(n.id.value) for n in situation.named if n.type_key == "SUPPLIER"
+        ),
+        shipment_ids=frozenset(ShipmentId.parse(s) for s in situation.disruption.delay_days),
+        product_ids=frozenset(ProductId.parse(p) for p in network.products),
+        customer_order_ids=frozenset(
+            CustomerOrderId.parse(o.order_id) for o in baseline.likely.late_orders
+        ),
+    )
+
+
+def _recheck(
+    situation: Situation, stored: Mapping[str, Any], limits: Limits
+) -> tuple[Option, tuple[str, ...]]:
+    """A stored option, derived again from today's data, with every rule it now breaks."""
+    strategy, flows, expedited = flows_from(stored)
+    scenarios = _scenarios(situation)
+    option = assess(situation.network, situation.disruption, scenarios, strategy, flows, expedited)
+    baseline = do_nothing(situation.network, situation.disruption, scenarios)
+    return option, check(option, baseline, limits)
+
+
+def _rationale(option: Option, baseline: Option) -> str:
+    late, before = len(option.likely.late_orders), len(baseline.likely.late_orders)
+    if option.strategy is Strategy.DO_NOTHING:
+        return (
+            f"No intervention pays off: {before} orders are late, "
+            f"expected cost {baseline.expected_total}."
+        )
+    return (
+        f"Late orders: {late} instead of {before}. Expected total cost {option.expected_total} "
+        f"instead of {baseline.expected_total}; in the worst scenario {option.worst_total} "
+        f"instead of {baseline.worst_total}. Spend now: {option.spend}."
+    )
+
+
+def _facts(analysis: Mapping[str, Any]) -> list[ContextItem]:
+    """The facts an explanation would be wrong without, as numbered sentences."""
+    situation, impact = analysis["situation"], analysis["impact"]
+    facts = []
+
+    def fact(text: str, source: str) -> None:
+        facts.append(ContextItem(text, source))
+
+    delayed = [f"{s['label']} by {s['delay_days']} days" for s in situation["shipments"]]
+    if delayed:
+        fact(f"Delayed: {', '.join(delayed)}.", "graph")
+    if situation["stock_on_hold"]:
+        fact(f"Stock on hold: {', '.join(situation['stock_on_hold'])}.", "graph")
+    penalty = impact["penalty"]
+    fact(
+        f"If nobody acts, {impact['late_orders']} of {len(impact['orders'])} orders are late, "
+        f"costing {penalty['amount']} {penalty['currency']}.",
+        "deduction",
+    )
+    for order in [o for o in impact["orders"] if o["late_days"]][:5]:
+        why = (
+            f" It would be {order['without_disruption']} days late anyway."
+            if order["without_disruption"]
+            else ""
+        )
+        fact(f"{order['label']} would be {order['late_days']} days late.{why}", "deduction")
+    diagnosis = analysis["diagnosis"]
+    first = diagnosis["hypotheses"][0]
+    if diagnosis["verdict"] == "supported":
+        fact(f"Most likely cause ({first['strength']} support): {first['label']}.", "abduction")
+    else:
+        fact(
+            f"The cause is not established. To find out: {diagnosis['next_question']}", "abduction"
+        )
+    chosen = analysis.get("proposal")
+    if chosen is None:
+        fact("No action is needed.", "planner")
+    else:
+        fact(
+            f"Proposed ({chosen['strategy'].replace('_', ' ')}): "
+            + "; ".join(a["description"] for a in chosen["actions"][:8])
+            + f". Spend now {chosen['spend']['amount']} {chosen['spend']['currency']}, "
+            f"{chosen['likely']['late_orders']} orders late, expected total cost "
+            f"{chosen['expected_total']['amount']}, worst case {chosen['worst_total']['amount']}.",
+            "planner",
+        )
+    for note in situation["assumptions"]:
+        fact(f"Assumption: {note}.", "policy")
+    for gap in situation["gaps"]:
+        fact(f"Missing data: {gap}.", "graph")
+    return facts

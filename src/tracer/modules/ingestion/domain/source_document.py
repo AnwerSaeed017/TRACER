@@ -25,6 +25,7 @@ class SourceDocumentId(EntityId):
 class Channel(StrEnum):
     WEBHOOK = "webhook"
     EMAIL = "email"
+    IMPORT = "import"  # a master-data file: evidence for facts, not a report
 
 
 @dataclass(frozen=True, slots=True)

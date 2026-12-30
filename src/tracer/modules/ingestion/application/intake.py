@@ -33,7 +33,8 @@ from tracer.modules.ingestion.domain.source_document import (
 )
 from tracer.platform.messaging.envelope import MessageContext
 from tracer.shared.clock import Clock
-from tracer.shared.identifiers import TenantId
+from tracer.shared.errors import NotFoundError
+from tracer.shared.identifiers import TenantId, UserId
 
 DOCUMENT_AGGREGATE: Final = "source_document"
 
@@ -77,6 +78,15 @@ class ReceivesDisruptionReports(Protocol):
         self, command: DisruptionReportCommand, context: MessageContext
     ) -> Receipt: ...
 
+    async def interpret(
+        self,
+        tenant_id: TenantId,
+        document_id: SourceDocumentId,
+        by: UserId,
+        report: ReportFields | None,
+        context: MessageContext,
+    ) -> Receipt: ...
+
 
 class DisruptionReportIntake:
     def __init__(
@@ -100,7 +110,8 @@ class DisruptionReportIntake:
             earlier = await uow.documents.find_same_content(
                 command.tenant_id, document.content_sha256
             )
-            await uow.documents.add(document)
+            # An email nobody understood waits for a person: a missed disruption is the worst case.
+            await uow.documents.add(document, unread=command.report is None)
             claim = await uow.inbox.claim(
                 tenant_id=command.tenant_id,
                 source_name=command.source_name,
@@ -117,26 +128,58 @@ class DisruptionReportIntake:
                 await uow.commit()  # evidence and event id kept; nothing to announce
                 return Receipt(ReceiptStatus.UNRECOGNISED, document.id)
 
-            uow.record_events(
-                aggregate_type=DOCUMENT_AGGREGATE,
-                aggregate_id=document.id.value,
-                first_version=1,
-                events=[
-                    DisruptionReportReceived(
-                        tenant_id=command.tenant_id,
-                        occurred_at=now,
-                        document_id=document.id,
-                        channel=command.channel,
-                        source_name=command.source_name,
-                        source_event_id=command.source_event_id,
-                        possible_duplicate_of=earlier,
-                        kind=report.kind,
-                        summary=report.summary,
-                        impact_start=report.impact_start,
-                        impact_end=report.impact_end,
-                        references=report.references,
-                    )
-                ],
-            )
+            _announce(uow, document, command.source_event_id, earlier, report, now)
             await uow.commit()
         return Receipt(ReceiptStatus.ACCEPTED, document.id)
+
+    async def interpret(
+        self,
+        tenant_id: TenantId,
+        document_id: SourceDocumentId,
+        by: UserId,
+        report: ReportFields | None,
+        context: MessageContext,
+    ) -> Receipt:
+        """A person read what no rule could: it reports this disruption, or none. Once only."""
+        async with self._unit_of_work(context) as uow:
+            found = await uow.documents.get_many(tenant_id, [document_id])
+            if not found:
+                raise NotFoundError(f"document {document_id} does not exist")
+            if not await uow.documents.mark_read(tenant_id, document_id, by):
+                return Receipt(ReceiptStatus.DUPLICATE, document_id)
+            if report is not None:
+                _announce(uow, found[0], str(document_id), None, report, self._clock.now())
+            await uow.commit()
+        status = ReceiptStatus.ACCEPTED if report else ReceiptStatus.UNRECOGNISED
+        return Receipt(status, document_id)
+
+
+def _announce(
+    uow: IngestionUnitOfWork,
+    document: SourceDocument,
+    source_event_id: str,
+    earlier: SourceDocumentId | None,
+    report: ReportFields,
+    now: datetime,
+) -> None:
+    uow.record_events(
+        aggregate_type=DOCUMENT_AGGREGATE,
+        aggregate_id=document.id.value,
+        first_version=1,
+        events=[
+            DisruptionReportReceived(
+                tenant_id=document.tenant_id,
+                occurred_at=now,
+                document_id=document.id,
+                channel=document.channel,
+                source_name=document.source_name,
+                source_event_id=source_event_id,
+                possible_duplicate_of=earlier,
+                kind=report.kind,
+                summary=report.summary,
+                impact_start=report.impact_start,
+                impact_end=report.impact_end,
+                references=report.references,
+            )
+        ],
+    )

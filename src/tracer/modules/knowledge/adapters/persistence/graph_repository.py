@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import CursorResult, func, literal, select, tuple_, update
+from sqlalchemy import CursorResult, func, literal, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -163,6 +163,34 @@ class SqlAlchemyGraphNodeRepository:
         )
         return [(system, GraphNodeId(node_id)) for system, node_id in rows]
 
+    async def count_by_type(self, tenant_id: TenantId) -> dict[str, int]:
+        rows = await self._session.execute(
+            select(GraphNodeRecord.type_key, func.count())
+            .where(
+                GraphNodeRecord.tenant_id == tenant_id.value, GraphNodeRecord.merged_into.is_(None)
+            )
+            .group_by(GraphNodeRecord.type_key)
+        )
+        return {type_key: count for type_key, count in rows}
+
+    async def nodes_called(
+        self, tenant_id: TenantId, keys: Collection[str], names: Collection[str]
+    ) -> list[tuple[str, str, GraphNodeId, str]]:
+        key, alias = GraphNodeIdentifierRecord, GraphNodeAliasRecord
+        by_key = select(key.external_key, key.type_key, key.node_id, key.external_key).where(
+            key.tenant_id == tenant_id.value, key.external_key.in_(keys)
+        )
+        by_name = (
+            select(alias.normalized, key.type_key, key.node_id, func.min(key.external_key))
+            .join(key, (key.tenant_id == alias.tenant_id) & (key.node_id == alias.node_id))
+            .where(alias.tenant_id == tenant_id.value, alias.normalized.in_(names))
+            .group_by(alias.normalized, key.type_key, key.node_id)
+        )
+        rows = [*await self._session.execute(by_key), *await self._session.execute(by_name)]
+        return [
+            (called, type_key, GraphNodeId(node), code) for called, type_key, node, code in rows
+        ]
+
     async def nodes_for_alias(
         self, tenant_id: TenantId, normalized: str, *, after: GraphNodeId | None, limit: int
     ) -> list[GraphNodeId]:
@@ -182,13 +210,18 @@ class SqlAlchemyGraphNodeRepository:
     async def similar_names(
         self, tenant_id: TenantId, normalized: str, type_keys: Collection[str], *, limit: int
     ) -> list[tuple[GraphNodeId, float]]:
-        score = func.similarity(GraphNodeAliasRecord.normalized, normalized)
+        """Misspelled, or only a part of the name: "pump" finds "centrifugal pump p9"."""
+        alias = GraphNodeAliasRecord.normalized
+        score = func.greatest(
+            func.similarity(alias, normalized), func.word_similarity(normalized, alias)
+        )
         rows = await self._session.execute(
             select(GraphNodeAliasRecord.node_id, func.max(score).label("score"))
             .join(GraphNodeRecord, GraphNodeRecord.id == GraphNodeAliasRecord.node_id)
             .where(
                 GraphNodeAliasRecord.tenant_id == tenant_id.value,
-                GraphNodeAliasRecord.normalized.op("%")(normalized),  # uses the trigram index
+                # The trigram index serves both.
+                or_(alias.op("%")(normalized), alias.contains(normalized, autoescape=True)),
                 GraphNodeRecord.type_key.in_(type_keys),
             )
             .group_by(GraphNodeAliasRecord.node_id)

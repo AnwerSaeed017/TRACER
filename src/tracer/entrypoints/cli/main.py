@@ -23,12 +23,20 @@ import uvicorn
 from pydantic import ValidationError
 
 from tracer.entrypoints.cli.ontology import publish_core
-from tracer.entrypoints.cli.tenants import create_tenant, import_file, issue_token, load_demo
+from tracer.entrypoints.cli.tenants import (
+    DEMO_TENANT,
+    create_tenant,
+    import_file,
+    issue_token,
+    load_demo,
+)
 from tracer.entrypoints.workers.worker import replay_dead_event, run_worker
 from tracer.modules.governance.domain.access import Role
 from tracer.platform.configuration.settings import Settings, load_settings
+from tracer.platform.database.tenancy import every_tenant
 from tracer.platform.observability.logging import configure_logging
 from tracer.shared.errors import DomainError
+from tracer.shared.identifiers import TenantId
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -59,7 +67,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     load = commands.add_parser("import", help="import master data (JSON)")
     load.add_argument("file", type=Path)
     load.add_argument("--tenant", required=True)
-    commands.add_parser("demo", help="load the demo company")
+    demo = commands.add_parser("demo", help="load the demo company")
+    demo.add_argument("--tenant", default=str(DEMO_TENANT), help="another copy, for this tenant id")
     args = parser.parse_args(argv)
 
     try:
@@ -70,7 +79,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     configure_logging(settings.log_level, settings.log_format)
     try:
-        return _run(args, settings)
+        # The operator's own tools see everything. The server and the worker name one tenant at a
+        # time, and must not inherit more.
+        serving = args.command in ("serve", "worker")
+        with contextlib.nullcontext() if serving else every_tenant():
+            return _run(args, settings)
     except DomainError as error:
         sys.stderr.write(f"{error}\n")
         return 1
@@ -85,6 +98,7 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
                 host=settings.http_host,
                 port=settings.http_port,
                 reload=args.reload,
+                workers=None if args.reload else settings.http_processes,
                 log_config=None,  # keep our logging configuration
                 access_log=False,  # the request middleware logs requests
             )
@@ -100,7 +114,7 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
         case "import":
             return asyncio.run(import_file(settings, args.tenant, args.file))
         case "demo":
-            return asyncio.run(load_demo(settings))
+            return asyncio.run(load_demo(settings, TenantId.parse(args.tenant)))
         case "outbox":
             replayed = asyncio.run(
                 replay_dead_event(

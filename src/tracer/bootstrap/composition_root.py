@@ -27,8 +27,14 @@ from tracer.modules.execution.adapters.http_connector import Endpoint, HttpConne
 from tracer.modules.execution.adapters.persistence.repository import SqlAlchemyExecutionUnitOfWork
 from tracer.modules.execution.application.plan_executor import PlanExecutor
 from tracer.modules.execution.domain.values import TargetSystem
+from tracer.modules.governance.adapters.identity.openid_connect import (
+    OpenIdClient,
+    OpenIdConnectProvider,
+)
 from tracer.modules.governance.adapters.persistence.store import SqlAlchemyGovernanceStore
 from tracer.modules.governance.application.access_control import AccessControl
+from tracer.modules.governance.application.single_sign_on import ProviderAccess, SingleSignOn
+from tracer.modules.governance.domain.access import Role
 from tracer.modules.ingestion.adapters.email.keyword_extractor import KeywordDisruptionExtractor
 from tracer.modules.ingestion.adapters.email.parser import StandardLibraryEmailParser
 from tracer.modules.ingestion.adapters.persistence.unit_of_work import (
@@ -69,6 +75,7 @@ from tracer.modules.orchestration.adapters.persistence.store import (
 )
 from tracer.modules.orchestration.application.case_decisions import CaseDecisions
 from tracer.modules.orchestration.application.case_workflow import CaseServices, CaseWorkflow
+from tracer.modules.orchestration.application.insights import Insights
 from tracer.modules.orchestration.application.situation import SituationBuilder
 from tracer.modules.reasoning.adapters.cp_sat_planner import CpSatPlanner
 from tracer.modules.retrieval.adapters.messaging.index_consumer import IndexDocumentConsumer
@@ -86,6 +93,7 @@ from tracer.platform.configuration.settings import Settings, WebhookSource
 from tracer.platform.database.engine import create_engine, create_session_factory
 from tracer.platform.database.health import DatabaseHealthCheck
 from tracer.platform.database.migrations import head_revision
+from tracer.platform.database.tenancy import create_guarded_session_factory
 from tracer.platform.messaging.dispatcher import DispatchPolicy, EventHandler, OutboxDispatcher
 from tracer.platform.messaging.envelope import MessageContext
 from tracer.platform.model_gateway.call_log import SqlAlchemyModelCallLog
@@ -95,6 +103,7 @@ from tracer.shared.health import HealthCheck
 from tracer.shared.identifiers import EvidenceId, TenantId
 
 _GROQ_URL = "https://api.groq.com/openai/v1"
+IDENTITY_TIMEOUT_SECONDS = 10.0
 _GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 
 
@@ -119,10 +128,12 @@ class Container:
     documents: DocumentReader
     archive: DocumentArchive
     access: AccessControl
+    single_sign_on: SingleSignOn
     cases: DisruptionCases
     plans: RecoveryPlans
     executor: PlanExecutor
     memory: EpisodicMemory
+    insights: Insights
     workflow: CaseWorkflow
     decisions: CaseDecisions
     runs: SqlAlchemyRunStore
@@ -188,34 +199,39 @@ def build_container(
     worker_id: str | None = None,
     jitter: Callable[[float, float], float] = random.uniform,
     connector_client: httpx2.AsyncClient | None = None,  # tests: a simulator in this process
+    identity_client: httpx2.AsyncClient | None = None,  # tests: a provider in this process
 ) -> Container:
     clock = clock or SystemClock()
     engine = create_engine(settings)
-    session_factory = create_session_factory(engine)
+    # Everything below works for one tenant and cannot see another one's rows, except the four
+    # that must look across tenants: whose token is this, which event or case is due, what did all
+    # model calls cost today.
+    sessions = create_guarded_session_factory(engine)
+    system_sessions = create_session_factory(engine)
 
     def ingestion_unit_of_work(context: MessageContext) -> SqlAlchemyIngestionUnitOfWork:
-        return SqlAlchemyIngestionUnitOfWork(session_factory, clock, context)
+        return SqlAlchemyIngestionUnitOfWork(sessions, clock, context)
 
     def supply_chain_unit_of_work(context: MessageContext) -> SqlAlchemySupplyChainUnitOfWork:
-        return SqlAlchemySupplyChainUnitOfWork(session_factory, clock, context)
+        return SqlAlchemySupplyChainUnitOfWork(sessions, clock, context)
 
     def graph_unit_of_work() -> SqlAlchemyGraphUnitOfWork:
-        return SqlAlchemyGraphUnitOfWork(session_factory, clock)
+        return SqlAlchemyGraphUnitOfWork(sessions, clock)
 
     disruption_intake = DisruptionReportIntake(ingestion_unit_of_work, clock)
-    ontology_registry = OntologyRegistry(
-        lambda: SqlAlchemyOntologyUnitOfWork(session_factory), clock
-    )
+    ontology_registry = OntologyRegistry(lambda: SqlAlchemyOntologyUnitOfWork(sessions), clock)
     parser = StandardLibraryEmailParser()
-    # The extractor is a seam: a model-based one would replace the keyword baseline here.
-    email_intake = EmailIntake(parser, KeywordDisruptionExtractor(), disruption_intake)
 
     # Graph writes validate against the tenant's current ontology, read through the registry.
     entity_registry = EntityRegistry(graph_unit_of_work, ontology_registry, clock)
     entity_resolver = EntityResolver(graph_unit_of_work, ontology_registry)
+    # The extractor is a seam: a model-based one would replace the keyword baseline here.
+    email_intake = EmailIntake(
+        parser, KeywordDisruptionExtractor(), entity_resolver, disruption_intake
+    )
     assertion_ledger = AssertionLedger(graph_unit_of_work, ontology_registry, clock)
     graph_explorer = GraphExplorer(graph_unit_of_work, clock)
-    imports = SqlAlchemyImportLog(session_factory)
+    imports = SqlAlchemyImportLog(sessions)
 
     documents = DocumentReader(ingestion_unit_of_work, parser)
 
@@ -223,20 +239,45 @@ def build_container(
         found = await documents.read(tenant_id, [SourceDocumentId(document_id.value)])
         return found[0] if found else None
 
-    evidence = EvidenceIndex(lambda: SqlAlchemyPassageStore(session_factory), read_document)
-    access = AccessControl(SqlAlchemyGovernanceStore(session_factory), clock)
+    evidence = EvidenceIndex(lambda: SqlAlchemyPassageStore(sessions), read_document)
+    access = AccessControl(SqlAlchemyGovernanceStore(system_sessions), clock)
+    identity_client = identity_client or httpx2.AsyncClient(timeout=IDENTITY_TIMEOUT_SECONDS)
+    single_sign_on = SingleSignOn(
+        access,
+        {
+            p.name: (
+                ProviderAccess(
+                    label=p.label,
+                    tenant_id=TenantId(p.tenant_id),
+                    roles={group: Role(role) for group, role in p.roles.items()},
+                ),
+                OpenIdConnectProvider(
+                    identity_client,
+                    OpenIdClient(
+                        issuer=p.issuer,
+                        client_id=p.client_id,
+                        client_secret=p.client_secret.get_secret_value(),
+                        scope=p.scope,
+                        groups_claim=p.groups_claim,
+                    ),
+                    clock,
+                ),
+            )
+            for p in settings.identity_providers
+        },
+    )
     cases = DisruptionCases(supply_chain_unit_of_work, clock)
-    plans = RecoveryPlans(lambda: SqlAlchemyDecisioningUnitOfWork(session_factory, clock), clock)
-    holds = SupplyHolds(SqlAlchemyHoldStore(session_factory), clock)
-    memory = EpisodicMemory(SqlAlchemyEpisodeStore(session_factory))
-    runs = SqlAlchemyRunStore(session_factory, clock)
-    analyses = SqlAlchemyAnalysisStore(session_factory, clock)
+    plans = RecoveryPlans(lambda: SqlAlchemyDecisioningUnitOfWork(sessions, clock), clock)
+    holds = SupplyHolds(SqlAlchemyHoldStore(sessions), clock)
+    memory = EpisodicMemory(SqlAlchemyEpisodeStore(sessions))
+    runs = SqlAlchemyRunStore(system_sessions, clock)
+    analyses = SqlAlchemyAnalysisStore(sessions, clock)
 
     connector_client = connector_client or httpx2.AsyncClient(
         timeout=settings.connector_timeout_seconds
     )
     executor = PlanExecutor(
-        lambda: SqlAlchemyExecutionUnitOfWork(session_factory, clock),
+        lambda: SqlAlchemyExecutionUnitOfWork(sessions, clock),
         HttpConnector(
             connector_client,
             {
@@ -250,7 +291,7 @@ def build_container(
     )
     model_client = httpx2.AsyncClient(timeout=settings.llm_timeout_seconds)
     providers = model_providers(settings)
-    model_calls = SqlAlchemyModelCallLog(session_factory)
+    model_calls = SqlAlchemyModelCallLog(system_sessions)
     gateway = ModelGateway(
         model_client,
         providers,
@@ -291,14 +332,14 @@ def build_container(
         settings=settings,
         clock=clock,
         engine=engine,
-        session_factory=session_factory,
+        session_factory=system_sessions,
         readiness_checks=(DatabaseHealthCheck(engine, head_revision(settings.migrations_dir)),),
         webhook_sources=MappingProxyType({s.name: s for s in settings.webhook_sources}),
         disruption_intake=disruption_intake,
         email_intake=email_intake,
         event_handlers=handlers,
         outbox_dispatcher=OutboxDispatcher(
-            session_factory,
+            system_sessions,
             clock,
             handlers,
             dispatch_policy(settings),
@@ -314,14 +355,16 @@ def build_container(
         documents=documents,
         archive=DocumentArchive(ingestion_unit_of_work, clock),
         access=access,
+        single_sign_on=single_sign_on,
         cases=cases,
         plans=plans,
         executor=executor,
         memory=memory,
+        insights=Insights(memory, graph_explorer),
         workflow=workflow,
         decisions=CaseDecisions(workflow, cases, plans, executor, access, runs),
         runs=runs,
         analyses=analyses,
         model_calls=model_calls,
-        http_clients=(connector_client, model_client),
+        http_clients=(connector_client, model_client, identity_client),
     )

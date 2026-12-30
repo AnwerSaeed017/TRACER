@@ -109,3 +109,16 @@ def test_every_party_is_kept_when_no_sentence_ties_one_to_the_problem() -> None:
     report = extract(email("Force majeure", "It concerns SUP-001 and SUP-002."))
     assert report is not None
     assert report.references.suppliers == ("SUP-001", "SUP-002")
+
+
+def test_what_the_company_knows_by_a_name_counts_like_a_code() -> None:
+    known = [
+        ("PORT", "Port of Karachi", "PKKHI"),
+        ("PORT", "Port Qasim", "PKQCT"),
+        ("SHIPMENT", "MSKU 7081", "7081"),
+    ]
+    jam = extract(
+        email("Update", "Congestion at Port of\nKarachi for MSKU 7081. Port Qasim works."), known
+    )
+    assert jam is not None
+    assert jam.references == ExternalReferences(ports=("PKKHI",), shipments=("7081",))

@@ -6,6 +6,7 @@ small enough to check a plan by hand:
     PORT-KHI is on the way of SHIP-501 (pumps, day 4), SHIP-502 (valves, day 6) and SHIP-504
     (pumps, day 15). SHIP-503 (valves) takes another port. ORD-101 and ORD-102 need more pumps
     than Karachi has; Lahore has 60 (10 are safety stock); a second supplier sells at least 50.
+    ORD-105 waits for the pumps of SHIP-504, which has not left the main supplier yet.
 """
 
 from collections.abc import Mapping
@@ -67,6 +68,7 @@ def rows(now: datetime) -> tuple[list[EntityRow], list[RelationRow]]:
         ("SUP-003", "SKU-P9"): (96, 9, 300, 50),
         ("SUP-001", "SKU-V2"): (18, 30, 800, 100),
         ("SUP-002", "SKU-V2"): (22, 12, 400, 40),
+        ("SUP-003", "SKU-M5"): (140, 8, 60, 10),
     }
     for (supplier, product), (price, days, available, least) in offers.items():
         relation("SUPPLIES", supplier, product, unit_price=usd(price), lead_time_days=days,
@@ -109,6 +111,7 @@ def rows(now: datetime) -> tuple[list[EntityRow], list[RelationRow]]:
         ("ORD-102", "CUS-02", "Meridian Water Authority", 9, 250, {"SKU-P9": 40, "SKU-V2": 50}),
         ("ORD-103", "CUS-03", "Delta Refinery", 14, 100, {"SKU-V2": 100}),
         ("ORD-104", "CUS-01", "City General Hospital", 10, 200, {"SKU-M5": 20}),
+        ("ORD-105", "CUS-03", "Delta Refinery", 30, 600, {"SKU-P9": 150}),
     )
     for key, customer, name, due, penalty, needs in orders:
         if customer not in type_of:

@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -11,6 +12,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -32,6 +34,9 @@ class SourceDocumentRecord(Base):
     content_sha256: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(Integer)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # An email no rule could interpret waits until a person has read it.
+    unread: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    read_by: Mapped[UUID | None]
 
     __table_args__ = (
         CheckConstraint(f"channel IN ({_CHANNELS})", name="channel_valid"),
@@ -42,6 +47,12 @@ class SourceDocumentRecord(Base):
         # Not unique: identical content may be a legitimate new event. Indexed to find it.
         Index("ix_source_documents_tenant_sha256", "tenant_id", "content_sha256"),
         Index("ix_source_documents_tenant_received_at", "tenant_id", "received_at"),
+        Index(
+            "ix_source_documents_unread",
+            "tenant_id",
+            "received_at",
+            postgresql_where=text("unread"),
+        ),
     )
 
 

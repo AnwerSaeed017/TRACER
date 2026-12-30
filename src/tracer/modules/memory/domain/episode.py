@@ -17,6 +17,15 @@ from tracer.shared.identifiers import DisruptionCaseId, TenantId
 _HALF_LIFE_DAYS: Final = 365
 
 
+@dataclass(frozen=True, slots=True)
+class Promise:
+    """When an order was going to be complete according to the plan."""
+
+    order_id: str
+    label: str
+    expected_at: datetime
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Episode:
     case_id: DisruptionCaseId
@@ -33,6 +42,7 @@ class Episode:
     currency: str
     summary: str
     happened_at: datetime
+    promises: tuple[Promise, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "summary", require_text(self.summary, "summary", max_length=2000))

@@ -3,6 +3,7 @@ do what, and that one tenant never sees another's data."""
 
 import json
 from collections.abc import AsyncIterator
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -10,9 +11,13 @@ from typing import Any
 import httpx2
 import pytest
 
+from tests.emails import raw_email
 from tests.world import World
+from tracer.entrypoints.demo.company import SOURCE_SYSTEM
 from tracer.entrypoints.http.app import create_app
 from tracer.modules.governance.domain.access import Role
+from tracer.modules.ingestion.application.email_intake import InboundEmail
+from tracer.platform.messaging.envelope import MessageContext
 from tracer.shared.identifiers import TenantId
 
 pytestmark = pytest.mark.integration
@@ -85,6 +90,23 @@ async def test_a_case_from_report_to_recovery(api: Api) -> None:
     )  # fmt: skip
     assert problem["status"] == 403
 
+    part = case["summary"][3:12]
+    [item] = (await api.call(planner, "GET", "/api/v1/cases", params={"q": part}))["items"]
+    assert {k: case[k] for k in item} == item  # the list and the case never disagree
+    proposal = case["analysis"]["proposal"]
+    # One cost per case: the list, the page and the comparison of options say the same.
+    [baseline] = [o for o in case["analysis"]["options"]["items"] if o["strategy"] == "do_nothing"]
+    assert item["if_nothing"] == baseline["expected_total"]
+    assert case["analysis"]["impact"]["expected_total"] == baseline["expected_total"]
+    assert item["with_plan"] == proposal["expected_total"]
+    nothing = await api.call(planner, "GET", "/api/v1/cases", params={"q": "100%"})
+    assert nothing["items"] == []  # a percent sign is text, not a wildcard
+
+    situation = case["analysis"]["situation"]
+    flows = situation["intended"] + proposal["flows"]
+    assert {flow[3] for flow in flows} | {flow[1] for flow in flows} <= set(situation["names"])
+    assert {situation["names"][i] for i in situation["hit"]} >= {"SHIP-501", "SHIP-502"}
+
     seen = await api.call(approver, "GET", path)
     assert seen["plan"]["approvals_needed"] == 1
     approved = await api.call(
@@ -107,6 +129,28 @@ async def test_a_case_from_report_to_recovery(api: Api) -> None:
     insights = await api.call(planner, "GET", "/api/v1/insights")
     assert insights["plans_carried_out"] == 1
     assert insights["late_orders_avoided"] >= 1
+    assert insights["deliveries"]["delivered"] == 0
+
+    # Weeks later the ERP reports the deliveries: one as promised, one a month too late.
+    promised = {
+        o["label"]: o["complete_at"] for o in case["analysis"]["proposal"]["likely"]["orders"]
+    }
+    late = datetime.fromisoformat(promised["ORD-102"]) + timedelta(days=30)
+    arrived = {"ORD-101": promised["ORD-101"], "ORD-102": late.isoformat()}
+    admin = await api.token(Role.ADMIN, "Ada")
+    imported = await api.call(
+        admin, "POST", "/api/v1/master-data", json={
+            "source_system": SOURCE_SYSTEM,
+            "entities": [
+                {"type": "CUSTOMER_ORDER", "key": key, "name": key,
+                 "attributes": {"status": "shipped", "delivered_at": at}}
+                for key, at in arrived.items()
+            ],
+        },
+    )  # fmt: skip
+    assert imported["problems"] == []
+    insights = await api.call(planner, "GET", "/api/v1/insights")
+    assert (insights["deliveries"]["delivered"], insights["recent"][0]["later"]) == (2, ["ORD-102"])
 
 
 async def test_replanning_with_limits_and_an_outdated_approval(api: Api) -> None:
@@ -260,3 +304,37 @@ async def test_the_example_in_the_integration_guide_is_accepted(api: Api) -> Non
     report = await api.call(admin, "POST", "/api/v1/master-data", json=example)
     assert report["problems"] == []
     assert report["created"] == len(example["entities"]) + len(example["relations"])
+
+
+async def test_an_email_in_the_companys_own_words_finds_what_it_is_about(api: Api) -> None:
+    planner = await api.token(Role.PLANNER, "Petra")
+    await api.world.email("Update", "Congestion at the Port of\nKarachi. Port Qasim is open.")
+    [case] = (await api.call(planner, "GET", "/api/v1/cases"))["items"]
+    assert case["late_orders"] > 0
+
+
+async def test_an_email_nobody_understood_waits_for_a_person(api: Api) -> None:
+    planner = await api.token(Role.PLANNER, "Petra")
+    viewer = await api.token(Role.VIEWER, "Vera")
+    intake = api.world.container.email_intake
+    for number, text in enumerate(["Crane 4 at Karachi broke down.", "Lunch on Friday?"]):
+        raw = raw_email(subject=f"News {number}", body=text)
+        await intake.receive(
+            InboundEmail(api.world.tenant, "mail", f"odd-{number}", raw), MessageContext()
+        )
+    unread = {e["title"]: e for e in await api.call(viewer, "GET", "/api/v1/emails/unread")}
+    assert "Crane 4" in unread["News 0"]["text"]
+
+    lunch, crane = (f"/api/v1/emails/{unread[t]['id']}" for t in ("News 1", "News 0"))
+    await api.call(viewer, "POST", f"{lunch}/set-aside", expect=403)
+    assert (await api.call(planner, "POST", f"{lunch}/set-aside"))["status"] == "unrecognised"
+    receipt = await api.call(planner, "POST", f"{crane}/report", json=CONGESTION)
+    assert receipt["status"] == "accepted"
+    again = await api.call(planner, "POST", f"{crane}/report", json=CONGESTION)
+    assert again["status"] == "duplicate"
+    assert await api.call(viewer, "GET", "/api/v1/emails/unread") == []
+
+    await api.world.settle()  # exactly one case, and its evidence is the email itself
+    [case] = (await api.call(planner, "GET", "/api/v1/cases"))["items"]
+    detail = await api.call(planner, "GET", f"/api/v1/cases/{case['id']}")
+    assert "Crane 4" in json.dumps(detail)

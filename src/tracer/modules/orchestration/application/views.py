@@ -5,6 +5,7 @@ changes (``finding_from``). Everything else is for people, never input to a deci
 """
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
@@ -12,9 +13,15 @@ from tracer.modules.decisioning.domain.values import PlannedAction
 from tracer.modules.orchestration.application.situation import Finding, Situation
 from tracer.modules.reasoning.domain.abduction import Diagnosis, Hypothesis, Observation
 from tracer.modules.reasoning.domain.counterfactual import Attribution
-from tracer.modules.reasoning.domain.deduction import Outcome
-from tracer.modules.reasoning.domain.network import Disruption, Flow, SourceKind
-from tracer.modules.reasoning.domain.recovery import Limits, Option, Strategy
+from tracer.modules.reasoning.domain.deduction import Outcome, net
+from tracer.modules.reasoning.domain.network import NO_DISRUPTION, Disruption, Flow, SourceKind
+from tracer.modules.reasoning.domain.recovery import (
+    Limits,
+    Option,
+    Strategy,
+    decide_by,
+    made_later,
+)
 from tracer.shared.money import Money
 
 type Json = dict[str, Any]
@@ -69,7 +76,15 @@ def outcome_view(outcome: Outcome, attributions: Sequence[Attribution] = ()) -> 
     }
 
 
-def option_view(option: Option, actions: Sequence[PlannedAction], *, recommended: bool) -> Json:
+def option_view(
+    option: Option,
+    actions: Sequence[PlannedAction],
+    situation: Situation,
+    baseline: Option,
+    *,
+    recommended: bool,
+) -> Json:
+    until = decide_by(situation.network, situation.disruption, option)
     return {
         "strategy": option.strategy.value,
         "recommended": recommended,
@@ -77,6 +92,8 @@ def option_view(option: Option, actions: Sequence[PlannedAction], *, recommended
         "expected_total": money(option.expected_total),
         "worst_total": money(option.worst_total),
         "proven_optimal": option.proven_optimal,
+        "decide_by": until.isoformat() if until else None,
+        "made_later": [o.label for o in made_later(option, baseline)],
         "likely": outcome_view(option.likely),
         "scenarios": [
             {
@@ -92,12 +109,15 @@ def option_view(option: Option, actions: Sequence[PlannedAction], *, recommended
             {"kind": a.kind.value, "description": a.description, "parameters": dict(a.parameters)}
             for a in actions
         ],
-        "flows": [
-            [f.order_id, f.product_id, f.source.value, f.source_id, number(f.quantity)]
-            for f in option.flows
-        ],
+        "flows": _flows_view(option.flows),
         "expedited": sorted(option.expedited),
     }
+
+
+def _flows_view(flows: Sequence[Flow]) -> list[list[str]]:
+    return [
+        [f.order_id, f.product_id, f.source.value, f.source_id, number(f.quantity)] for f in flows
+    ]
 
 
 def flows_from(data: Mapping[str, Any]) -> tuple[Strategy, tuple[Flow, ...], frozenset[str]]:
@@ -122,6 +142,41 @@ def limits_from(data: Mapping[str, Any]) -> Limits:
         max_spend=None if spend is None else money_from(spend),
         excluded_suppliers=frozenset(data["excluded_suppliers"]),
         protected_orders=frozenset(data["protected_orders"]),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Headline:
+    """What a list of cases shows of an analysis. Costs are expected totals over the scenarios,
+    as in the comparison of options: the same case never has two costs."""
+
+    late_orders: int | None = None  # if nobody acts
+    if_nothing: Json | None = None
+    proposal: str | None = None
+    late_with_plan: int | None = None
+    spend: Json | None = None
+    with_plan: Json | None = None  # spend, and what the delays it leaves are expected to cost
+    execution: str | None = None
+    decide_by: str | None = None
+
+
+def headline_of(analysis: Mapping[str, Any]) -> Headline:
+    impact, proposal = analysis.get("impact") or {}, analysis.get("proposal")
+    return Headline(
+        late_orders=impact.get("late_orders"),
+        if_nothing=impact.get("expected_total"),
+        execution=(analysis.get("execution") or {}).get("result"),
+        **(
+            {
+                "proposal": proposal["strategy"],
+                "late_with_plan": proposal["likely"]["late_orders"],
+                "spend": proposal["spend"],
+                "with_plan": proposal["expected_total"],
+                "decide_by": proposal.get("decide_by"),
+            }
+            if proposal
+            else {}
+        ),
     )
 
 
@@ -174,6 +229,18 @@ def situation_view(situation: Situation) -> Json:
             {"id": i, "label": label}
             for i, label in sorted({(o.supplier_id, o.label) for o in network.offers})
         ],
+        # To draw how goods reach each order: what was meant to happen, what the disruption hits,
+        # and a name for every id in this and in the options' flows.
+        "intended": _flows_view(net(network, NO_DISRUPTION)),
+        "hit": sorted(
+            {i for i, days in delays.items() if days}
+            | situation.disruption.unusable_lots
+            | situation.disruption.unavailable_suppliers
+        ),
+        "names": {s.id: s.label for s in network.shipments}
+        | {lot.id: lot.label for lot in network.lots}
+        | {o.supplier_id: o.label for o in network.offers}
+        | dict(network.products),
     }
 
 

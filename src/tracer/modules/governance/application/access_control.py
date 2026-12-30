@@ -1,8 +1,8 @@
 """Use cases: tenants, API tokens and tenant policy.
 
 Tokens are random 256-bit strings shown once; only their SHA-256 is stored. (A slow password hash
-is unnecessary: there is nothing to guess in 256 random bits.) Enterprise single sign-on replaces
-``authenticate`` behind the same ``Principal``; nothing else in the system knows about tokens.
+is unnecessary: there is nothing to guess in 256 random bits.) Single sign-on issues the same
+tokens (``single_sign_on.py``).
 """
 
 import hashlib

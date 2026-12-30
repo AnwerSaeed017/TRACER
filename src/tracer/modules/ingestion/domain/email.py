@@ -19,3 +19,7 @@ class ParsedEmail:
     sent_at: datetime | None
     body_text: str  # plain text: the text/plain part, or HTML reduced to text
     attachment_names: tuple[str, ...]  # listed for context, never opened
+
+    @property
+    def readable_text(self) -> str:
+        return f"{self.subject}\n\n{self.body_text}"

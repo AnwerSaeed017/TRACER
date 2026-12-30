@@ -2,7 +2,7 @@
 ERP/WMS simulator. Only the clock, the network and the waiting are replaced."""
 
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -55,6 +55,11 @@ async def test_from_an_email_to_a_resolved_case(world: World) -> None:
     assert analysis["explanation"]["written_by"] == "template"
     assert await world.status(case) is RunStatus.WAITING
     assert await world.operations() == []
+    # Nobody is asked to touch an order that is fine: only what the late ones need is moved.
+    fine = {o["label"] for o in analysis["impact"]["orders"]} - set(late)
+    assert not any(f in a["description"] for f in fine for a in analysis["proposal"]["actions"])
+    now = world.container.clock.now()
+    assert datetime.fromisoformat(analysis["proposal"]["decide_by"]) > now
 
     with pytest.raises(PermissionDeniedError):
         await world.container.decisions.approve(
@@ -238,8 +243,10 @@ async def test_planning_again_also_renews_the_impact(world: World) -> None:
 
 async def test_a_new_disruption_can_break_an_earlier_plan(world: World) -> None:
     first = await world.email(*CONGESTION)
-    flows = (await world.analysis(first))["proposal"]["actions"]
-    assert any("SHIP-502 to ORD-103" in a["description"] for a in flows)
+    analysis = await world.analysis(first)
+    [ship] = [s["id"] for s in analysis["situation"]["shipments"] if s["label"] == "SHIP-502"]
+    [need] = [o["id"] for o in analysis["impact"]["orders"] if o["label"] == "ORD-103"]
+    assert any((f[0], f[3]) == (need, ship) for f in analysis["proposal"]["flows"])
     await world.approve(first)
     already = len(await world.operations())
 
@@ -260,6 +267,21 @@ async def test_a_new_disruption_can_break_an_earlier_plan(world: World) -> None:
     assert promised == 100
 
 
+async def test_what_a_new_plan_no_longer_uses_is_given_back(world: World) -> None:
+    first = await world.email(*CONGESTION)
+    await world.approve(first)
+    second = await world.email("SHIP-501 delayed", "SHIP-501 is delayed by 45 days.")
+    actions = (await world.analysis(second))["proposal"]["actions"]
+    given_back = {
+        (a["parameters"]["shipment"], a["parameters"]["order"])
+        for a in actions
+        if a["parameters"]["operation"] == "release_inbound"
+    }
+    assert given_back == {("SHIP-501", "ORD-102"), ("SHIP-501", "ORD-105")}
+    await world.approve(second)
+    assert ("release_inbound", False) in await world.operations()
+
+
 async def test_a_stalled_export_does_not_free_what_a_plan_uses(world: World) -> None:
     first = await world.email(*CONGESTION)
     await world.approve(first)
@@ -278,10 +300,8 @@ async def test_a_stalled_export_does_not_free_what_a_plan_uses(world: World) -> 
 
 
 async def buy(world: World) -> DisruptionCase:
-    """A long delay, and the option that buys from other suppliers and tells a customer."""
-    case = await world.email(CONGESTION[0], "Congestion at PORT-KHI, arrivals delayed by 30 days.")
-    await world.container.decisions.choose(world.planner, case.id, Strategy.CAUTIOUS)
-    return case
+    """A long delay: the plan buys from other suppliers and tells a customer."""
+    return await world.email(CONGESTION[0], "Congestion at PORT-KHI, arrivals delayed by 30 days.")
 
 
 async def test_a_plan_carried_out_in_part_can_be_settled_by_hand(world: World) -> None:
@@ -313,7 +333,10 @@ async def test_an_earlier_purchase_is_not_forgotten_when_its_supplier_fails(worl
         "Force majeure", "SUP-003 declares force majeure. Production is stopped for 40 days."
     )
     analysis = await world.analysis(case)
-    assert analysis["impact"]["late_orders"] == 1  # the order that counts on the purchase
+    # The orders that count on the purchase would have been fine: this disruption is the cause.
+    late = [o for o in analysis["impact"]["orders"] if o["late_days"]]
+    assert late
+    assert all(o["without_disruption"] < o["late_days"] for o in late)
     situation = analysis["situation"]
     [note] = [a for a in situation["assumptions"] if "stands until someone cancels it" in a]
     assert "ordered 50 x" in note
@@ -377,4 +400,22 @@ async def test_without_a_connected_erp_people_carry_the_plan_out(world: World) -
     assert resolved.status is CaseStatus.RESOLVED
     [episode] = await world.container.memory.episodes(world.tenant)
     assert episode.succeeded
+    await decisions.retry(world.planner, case.id)  # looking at a closed case changes nothing
+    await world.settle()
     assert held == await holds.of_other_cases(world.tenant, DisruptionCaseId.new(), data_as_of=None)
+
+
+async def test_closing_a_case_before_the_plan_was_carried_out_by_hand_frees_its_goods(
+    world: World,
+) -> None:
+    """Kept reserved, the next case would count on a transfer that nobody made."""
+    world.container.executor.connected = lambda tenant_id: False  # type: ignore[method-assign]
+    case = await world.email(*CONGESTION)
+    late = (await world.analysis(case))["impact"]["late_orders"]
+    await world.approve(case)
+    await world.container.decisions.dismiss(world.planner, case.id, "The port works again")
+    await world.settle()
+
+    again = await world.email(CONGESTION[0], "Congestion at PORT-KHI again, delayed by 7 days.")
+    assert again.id != case.id
+    assert (await world.analysis(again))["impact"]["late_orders"] == late

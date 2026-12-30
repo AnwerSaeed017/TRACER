@@ -10,16 +10,18 @@ total cost, worst-case total cost (Pareto dominance). A person sees a handful, n
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import Final, Protocol
 
-from tracer.modules.reasoning.domain.deduction import Outcome, evaluate, net
+from tracer.modules.reasoning.domain.deduction import DAY, OrderOutcome, Outcome, evaluate, net
 from tracer.modules.reasoning.domain.network import (
     Disruption,
     Flow,
     Network,
     SourceKind,
+    arrival,
 )
 from tracer.shared.errors import InvalidValueError
 from tracer.shared.money import Money
@@ -140,6 +142,36 @@ def do_nothing(network: Network, disruption: Disruption, scenarios: Sequence[Sce
     return assess(network, disruption, scenarios, Strategy.DO_NOTHING, net(network, disruption))
 
 
+def made_later(option: Option, baseline: Option) -> tuple[OrderOutcome, ...]:
+    """Orders that pay for this plan: later than if nobody acts."""
+    before = {o.order_id: o.late_days for o in baseline.likely.orders}
+    return tuple(o for o in option.likely.orders if o.late_days > before[o.order_id])
+
+
+def decide_by(network: Network, disruption: Disruption, option: Option) -> datetime | None:
+    """Until when the plan delivers what it promises: whatever starts with the decision (a
+    transfer, a purchase) must still arrive on the day it was counted with. None: nothing waits."""
+    promised = {o.order_id: o.due_at + o.late_days * DAY for o in option.likely.orders}
+    orders = {o.id: o for o in network.orders}
+    lots, sites = {lot.id: lot for lot in network.lots}, {s.id: s for s in network.sites}
+    lead = {(o.supplier_id, o.product_id): o.lead_time_days for o in network.offers}
+    times = [
+        arrival(network, disruption, s, expedited=True)
+        for s in network.shipments
+        if s.id in option.expedited
+    ]
+    for flow in set(option.flows) - set(net(network, disruption)):
+        days = 0
+        if flow.source is SourceKind.SHIPMENT:
+            continue  # it arrives when it arrives
+        if flow.source is SourceKind.OFFER:
+            days = lead[flow.source_id, flow.product_id]
+        elif orders[flow.order_id].site_id not in (None, lots[flow.source_id].site_id):
+            days = sites[lots[flow.source_id].site_id].transfer_days
+        times.append(promised[flow.order_id] - timedelta(days=days))
+    return min(times, default=None)
+
+
 def check(option: Option, baseline: Option, limits: Limits) -> tuple[str, ...]:
     """Every reason this option must not be proposed or executed; empty means it may."""
     problems = list(option.violations)
@@ -154,8 +186,8 @@ def check(option: Option, baseline: Option, limits: Limits) -> tuple[str, ...]:
     problems += [
         f"PROTECTED_ORDER: {o.label} would be {o.late_days} days late instead of "
         f"{before[o.order_id]}"
-        for o in option.likely.orders
-        if o.order_id in limits.protected_orders and o.late_days > before[o.order_id]
+        for o in made_later(option, baseline)
+        if o.order_id in limits.protected_orders
     ]
     return tuple(dict.fromkeys(problems))
 

@@ -70,6 +70,11 @@ async def ontology(container: ContainerDep, by: PrincipalDep) -> OntologyOut:
     )
 
 
+@router.get("/graph/counts", summary="How many entities of each type are known")
+async def counts(container: ContainerDep, by: PrincipalDep) -> dict[str, int]:
+    return await container.graph_explorer.count_by_type(by.tenant_id)
+
+
 @router.get("/graph/nodes", summary="Find an entity by code or name, or list a type")
 async def find_nodes(
     container: ContainerDep,

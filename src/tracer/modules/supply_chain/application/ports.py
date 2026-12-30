@@ -27,10 +27,11 @@ class DisruptionCaseRepository(Protocol):
         tenant_id: TenantId,
         statuses: Collection[CaseStatus],
         *,
+        text: str | None,
         before: DisruptionCase | None,
         limit: int,
     ) -> list[DisruptionCase]:
-        """Newest first, starting after ``before`` (keyset)."""
+        """Newest first, starting after ``before`` (keyset); with ``text`` in the summary."""
         ...
 
     async def add(self, case: DisruptionCase) -> None:

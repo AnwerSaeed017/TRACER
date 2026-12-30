@@ -8,7 +8,7 @@ concurrent requests both see "not there yet" and both insert.
 from collections.abc import Collection
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,14 +22,14 @@ from tracer.modules.ingestion.domain.source_document import (
     SourceDocument,
     SourceDocumentId,
 )
-from tracer.shared.identifiers import TenantId
+from tracer.shared.identifiers import TenantId, UserId
 
 
 class SqlAlchemySourceDocumentStore:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def add(self, document: SourceDocument) -> None:
+    async def add(self, document: SourceDocument, *, unread: bool = False) -> None:
         self._session.add(
             SourceDocumentRecord(
                 id=document.id.value,
@@ -41,6 +41,7 @@ class SqlAlchemySourceDocumentStore:
                 content_sha256=document.content_sha256,
                 size_bytes=document.size_bytes,
                 received_at=document.received_at,
+                unread=unread,
             )
         )
         await self._session.flush()  # the inbox row references it
@@ -56,18 +57,31 @@ class SqlAlchemySourceDocumentStore:
             )
             .order_by(SourceDocumentRecord.received_at, SourceDocumentRecord.id)
         )
-        return [
-            SourceDocument(
-                id=SourceDocumentId(row.id),
-                tenant_id=TenantId(row.tenant_id),
-                channel=Channel(row.channel),
-                source_name=row.source_name,
-                media_type=row.media_type,
-                content=row.content,
-                received_at=row.received_at,
+        return [_to_domain(row) for row in rows]
+
+    async def unread(self, tenant_id: TenantId, limit: int) -> list[SourceDocument]:
+        record = SourceDocumentRecord
+        rows = await self._session.scalars(
+            select(record)
+            .where(record.tenant_id == tenant_id.value, record.unread)
+            .order_by(record.received_at.desc(), record.id)
+            .limit(limit)
+        )
+        return [_to_domain(row) for row in rows]
+
+    async def mark_read(
+        self, tenant_id: TenantId, document_id: SourceDocumentId, by: UserId
+    ) -> bool:
+        record = SourceDocumentRecord
+        marked = await self._session.scalar(
+            update(record)
+            .where(
+                record.tenant_id == tenant_id.value, record.id == document_id.value, record.unread
             )
-            for row in rows
-        ]
+            .values(unread=False, read_by=by.value)
+            .returning(record.id)
+        )
+        return marked is not None
 
     async def find_same_content(
         self, tenant_id: TenantId, content_sha256: str
@@ -84,6 +98,18 @@ class SqlAlchemySourceDocumentStore:
             .limit(1)
         )
         return None if found is None else SourceDocumentId(found)
+
+
+def _to_domain(row: SourceDocumentRecord) -> SourceDocument:
+    return SourceDocument(
+        id=SourceDocumentId(row.id),
+        tenant_id=TenantId(row.tenant_id),
+        channel=Channel(row.channel),
+        source_name=row.source_name,
+        media_type=row.media_type,
+        content=row.content,
+        received_at=row.received_at,
+    )
 
 
 class SqlAlchemyInbox:

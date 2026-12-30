@@ -27,6 +27,7 @@ from tracer.entrypoints.http.schemas.cases import (
     ReasonIn,
     ReplanIn,
     StepOut,
+    UnreadEmailOut,
 )
 from tracer.entrypoints.http.schemas.webhooks import DisruptionReportIn, ReportReceiptOut
 from tracer.modules.decisioning.domain.recovery_plan import RecoveryPlan
@@ -34,9 +35,14 @@ from tracer.modules.decisioning.domain.values import PlanStatus
 from tracer.modules.governance.domain.access import PermissionDeniedError, Principal, Role
 from tracer.modules.ingestion.application.intake import DisruptionReportCommand, ReportFields
 from tracer.modules.ingestion.domain.report import ExternalReferences
-from tracer.modules.ingestion.domain.source_document import Channel
+from tracer.modules.ingestion.domain.source_document import Channel, SourceDocumentId
 from tracer.modules.orchestration.application.runner import RunStatus
-from tracer.modules.orchestration.application.views import money, plain
+from tracer.modules.orchestration.application.views import (
+    Headline,
+    headline_of,
+    money,
+    plain,
+)
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
 from tracer.modules.supply_chain.domain.values import OPEN_STATUSES, CaseStatus
 from tracer.platform.messaging.envelope import MessageContext
@@ -45,6 +51,7 @@ from tracer.shared.identifiers import DisruptionCaseId, UserId
 
 router = APIRouter(prefix="/api/v1", tags=["cases"])
 
+MAX_EMAIL_SHOWN: Final = 4000
 _CLOSED: Final = frozenset(CaseStatus) - OPEN_STATUSES
 
 
@@ -68,19 +75,42 @@ async def report(
             source_event_id=idempotency_key,
             media_type="application/json",
             content=body.model_dump_json(exclude_defaults=True).encode(),
-            report=ReportFields(
-                kind=body.kind.value,
-                summary=body.summary,
-                impact_start=body.impact_start,
-                impact_end=body.impact_end,
-                references=ExternalReferences(
-                    **{name: tuple(keys) for name, keys in body.references.model_dump().items()}
-                ),
-            ),
+            report=_fields(body),
         ),
         MessageContext(correlation_id=request_id_var.get(), causation_id=f"user:{by.user_id}"),
     )
     return ReportReceiptOut(document_id=receipt.document_id.value, status=receipt.status.value)
+
+
+@router.get("/emails/unread", summary="Emails in which no disruption was recognised, newest first")
+async def unread_emails(
+    container: ContainerDep,
+    by: PrincipalDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> list[UnreadEmailOut]:
+    return [
+        UnreadEmailOut(
+            id=d.document_id.value,
+            received_at=d.received_at,
+            title=d.title,
+            text=d.text[:MAX_EMAIL_SHOWN],
+        )
+        for d in await container.documents.unread(by.tenant_id, limit)
+    ]
+
+
+@router.post("/emails/{document_id}/report", summary="This email does report a disruption")
+async def report_email(
+    document_id: UUID, body: DisruptionReportIn, container: ContainerDep, by: PrincipalDep
+) -> ReportReceiptOut:
+    return await _read_email(container, by, document_id, _fields(body))
+
+
+@router.post("/emails/{document_id}/set-aside", summary="This email reports no disruption")
+async def set_aside_email(
+    document_id: UUID, container: ContainerDep, by: PrincipalDep
+) -> ReportReceiptOut:
+    return await _read_email(container, by, document_id, None)
 
 
 @router.get("/cases", summary="The case queue, newest first")
@@ -88,6 +118,7 @@ async def list_cases(
     container: ContainerDep,
     by: PrincipalDep,
     show: Literal["open", "closed", "all"] = "open",
+    q: Annotated[str | None, Query(max_length=200, description="part of the summary")] = None,
     after: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> CasePageOut:
@@ -95,18 +126,21 @@ async def list_cases(
     page = await container.cases.list(
         by.tenant_id,
         statuses=statuses,
+        text=q,
         after=DisruptionCaseId(after) if after else None,
         limit=limit,
     )
     ids = [c.id for c in page.cases]
     runs, analyses, plans = await asyncio.gather(
         container.runs.statuses(by.tenant_id, ids),
-        container.analyses.read_many(by.tenant_id, ids),
+        container.analyses.headlines(by.tenant_id, ids),
         container.plans.statuses(by.tenant_id, ids),
     )
     return CasePageOut(
         items=[
-            CaseSummaryOut(**_summary(c, runs.get(c.id), plans.get(c.id), analyses.get(c.id, {})))
+            CaseSummaryOut(
+                **_summary(c, runs.get(c.id), plans.get(c.id), analyses.get(c.id, Headline()))
+            )
             for c in page.cases
         ],
         next_cursor=page.next_cursor.value if page.next_cursor else None,
@@ -194,6 +228,32 @@ async def retry(case_id: UUID, container: ContainerDep, by: PrincipalDep) -> Cas
 # --------------------------------------------------------------------------- mapping
 
 
+def _fields(body: DisruptionReportIn) -> ReportFields:
+    return ReportFields(
+        kind=body.kind.value,
+        summary=body.summary,
+        impact_start=body.impact_start,
+        impact_end=body.impact_end,
+        references=ExternalReferences(
+            **{name: tuple(keys) for name, keys in body.references.model_dump().items()}
+        ),
+    )
+
+
+async def _read_email(
+    container: Container, by: Principal, document_id: UUID, report: ReportFields | None
+) -> ReportReceiptOut:
+    by.require(Role.PLANNER)
+    receipt = await container.disruption_intake.interpret(
+        by.tenant_id,
+        SourceDocumentId(document_id),
+        by.user_id,
+        report,
+        MessageContext(correlation_id=request_id_var.get(), causation_id=f"user:{by.user_id}"),
+    )
+    return ReportReceiptOut(document_id=receipt.document_id.value, status=receipt.status.value)
+
+
 async def _decide(
     container: Container,
     by: Principal,
@@ -209,9 +269,9 @@ def _summary(
     case: DisruptionCase,
     run: RunStatus | None,
     plan: PlanStatus | None,
-    analysis: dict[str, Any],
+    found: Headline,
 ) -> dict[str, Any]:
-    impact, proposal = analysis.get("impact"), analysis.get("proposal")
+    needs = _needs(case, run, plan, found.execution)
     return {
         "id": case.id.value,
         "kind": case.kind.value,
@@ -219,10 +279,14 @@ def _summary(
         "status": case.status.value,
         "detected_at": case.detected_at,
         "run": run.value if run else None,
-        "late_orders": impact["late_orders"] if impact else None,
-        "penalty": impact["penalty"] if impact else None,
-        "proposal": proposal["strategy"] if proposal else None,
-        "needs": _needs(case, run, plan, analysis),
+        "late_orders": found.late_orders,
+        "if_nothing": found.if_nothing,
+        "late_with_plan": found.late_with_plan,
+        "spend": found.spend,
+        "with_plan": found.with_plan,
+        "proposal": found.proposal,
+        "decide_by": found.decide_by if needs == "decision" else None,
+        "needs": needs,
     }
 
 
@@ -230,7 +294,7 @@ def _needs(
     case: DisruptionCase,
     run: RunStatus | None,
     plan: PlanStatus | None,
-    analysis: dict[str, Any],
+    execution: str | None,
 ) -> str | None:
     """What a person has to do now, if anything."""
     if not case.is_open:
@@ -239,11 +303,8 @@ def _needs(
         return "help"  # a step keeps failing
     if run is not RunStatus.WAITING:
         return None  # still being worked on
-    execution = analysis.get("execution")
-    if execution and execution["result"] != "completed":
-        return {"needs_attention": "attention", "by_hand": "by_hand"}.get(
-            execution["result"], "new_plan"
-        )
+    if execution and execution != "completed":
+        return {"needs_attention": "attention", "by_hand": "by_hand"}.get(execution, "new_plan")
     if plan is PlanStatus.VALIDATED:
         return "decision"
     if plan is PlanStatus.APPROVED:
@@ -261,7 +322,12 @@ async def _detail(container: Container, by: Principal, case_id: DisruptionCaseId
     )
     attempts = await container.executor.attempts(by.tenant_id, plan.id) if plan else ()
     return CaseOut(
-        **_summary(case, run.status if run else None, plan.status if plan else None, analysis),
+        **_summary(
+            case,
+            run.status if run else None,
+            plan.status if plan else None,
+            headline_of(analysis),
+        ),
         evidence_ids=sorted(e.value for e in case.evidence_ids),
         mentions=[
             {"type": m.entity_type, "key": m.key}
@@ -321,6 +387,8 @@ async def _plan(
             by.require(Role.APPROVER)
             policy = (await container.access.policy(by.tenant_id)).policy
             needed = policy.approvals_needed(plan.content.estimated_cost, by.role)
+            if by.user_id in {a.approved_by for a in plan.endorsements}:
+                needed, note = None, "you already did, and a second person has to"
         except PermissionDeniedError as error:
             note = str(error)
     given = [*plan.endorsements, *([plan.approval] if plan.approval else [])]

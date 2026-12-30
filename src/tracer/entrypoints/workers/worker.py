@@ -1,7 +1,8 @@
-"""The worker process: ``tracer worker``. Two loops side by side:
+"""The worker process: ``tracer worker``. Loops side by side:
 
     outbox      deliver committed events to their consumers
-    workflow    continue disruption cases that were woken up
+    workflow    continue disruption cases that were woken up (several at once: planning runs in a
+                thread and waits for the solver, so one large case does not hold up the others)
 
 Run one or several; ``FOR UPDATE SKIP LOCKED`` keeps them from claiming the same work, and leases
 let a surviving worker pick up what a dead one had claimed. Stop with Ctrl+C: the current work
@@ -29,7 +30,10 @@ async def run_worker(settings: Settings, stop: asyncio.Event | None = None) -> N
                     container.outbox_dispatcher.dispatch_once,
                     settings.outbox_poll_interval_seconds,
                 ),
-                ("workflow", runner.run_once, settings.workflow_poll_interval_seconds),
+                *(
+                    (f"workflow {n + 1}", runner.run_once, settings.workflow_poll_interval_seconds)
+                    for n in range(settings.workflow_concurrency)
+                ),
             ):
                 loops.create_task(work_until_stopped(name, once, stop, timedelta(seconds=seconds)))
     except asyncio.CancelledError:  # Ctrl+C: asyncio.run cancels the main task

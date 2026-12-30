@@ -9,9 +9,15 @@ From certain to uncertain, stopping at the first answer that is unambiguous:
     5. nothing                                                      -> UNKNOWN
 
 Similarity alone never resolves anything: it only proposes. Resolution never merges nodes.
+
+``named_in`` asks the opposite question: which of the things this company knows does a text name?
+Every company writes its codes differently, so its own master data decides what is a code or a
+name, not a pattern: exact matches only, the longest one where several overlap, and nothing where
+two things share the name.
 """
 
-from collections.abc import Callable, Collection
+import re
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -20,10 +26,15 @@ from tracer.modules.knowledge.application.canonical import canonical_ids
 from tracer.modules.knowledge.application.graph_ports import GraphUnitOfWork, TenantOntologies
 from tracer.modules.knowledge.domain.identity import GraphNodeId, normalize_alias
 from tracer.modules.knowledge.domain.nodes import GraphNode
+from tracer.shared.errors import NotFoundError
 from tracer.shared.identifiers import TenantId
 
 MAX_CANDIDATES: Final = 5
 MAX_NAMESAKES: Final = 100
+MAX_WORDS_READ: Final = 3000
+MAX_WORDS_IN_A_NAME: Final = 6
+_WORD: Final = re.compile(r"[^\s,;:!?()\[\]\"'<>]+")  # a code may contain . - _ / and #
+_SENTENCE_END: Final = re.compile(r"[.!?;](?=\s|$)|\n\s*\n")
 
 
 class Certainty(StrEnum):
@@ -87,6 +98,39 @@ class EntityResolver:
             return Resolution(mention, Certainty.AMBIGUOUS, "similar name", found)
         return Resolution(mention, Certainty.UNKNOWN, "no match", ())
 
+    async def named_in(
+        self, tenant_id: TenantId, text: str, types: Sequence[str]
+    ) -> list[tuple[str, str, str]]:
+        """The things of these types the text names, in its order: (type, as written, key)."""
+        try:
+            ontology = await self._ontologies.resolve_for_tenant(tenant_id)
+        except NotFoundError:  # before the first import nothing is known, which is no error
+            return []
+        phrases = _phrases(text)
+        async with self._unit_of_work() as uow:
+            rows = await uow.nodes.nodes_called(
+                tenant_id,
+                {k for p in phrases for k in p.keys},
+                {p.name for p in phrases if p.name},
+            )
+            canonical = await canonical_ids(uow.nodes, tenant_id, {row[2] for row in rows})
+        called: dict[str, dict[GraphNodeId, tuple[str, str]]] = {}
+        for match, type_key, node, code in rows:
+            wanted = next((t for t in types if ontology.is_a(type_key, t)), None)
+            if wanted:
+                called.setdefault(match, {}).setdefault(canonical[node], (wanted, code))
+        found, read_to = [], 0
+        for phrase in phrases:  # by position, longest first
+            if phrase.start < read_to:
+                continue
+            for match in (*phrase.keys, phrase.name):
+                if len(things := called.get(match, {})) == 1:  # two things: a person must say
+                    [(wanted, code)] = things.values()
+                    found.append((wanted, phrase.text, code))
+                    read_to = phrase.end
+                    break
+        return found
+
     async def _load(
         self,
         uow: GraphUnitOfWork,
@@ -99,6 +143,39 @@ class EntityResolver:
         nodes = await uow.nodes.get_many(tenant_id, set(canonical.values()))
         ordered = dict.fromkeys(canonical[i] for i in node_ids)
         return tuple(nodes[i] for i in ordered if nodes[i].type_key in types)
+
+
+@dataclass(frozen=True, slots=True)
+class _Phrase:
+    start: int  # its first word
+    end: int  # one past its last word
+    text: str
+    keys: tuple[str, ...]  # what it would be as a code
+    name: str  # what it would be as a name, "" if it cannot be one
+
+
+def _phrases(text: str) -> list[_Phrase]:
+    phrases: list[_Phrase] = []
+    first = 0
+    for sentence in _SENTENCE_END.split(text):
+        words = _WORD.findall(sentence)[: MAX_WORDS_READ - first]
+        for i, word in enumerate(words):
+            for length in range(min(MAX_WORDS_IN_A_NAME, len(words) - i), 0, -1):
+                written = " ".join(words[i : i + length])
+                code = length == 1 and _may_be_code(word)
+                keys = tuple(dict.fromkeys((word, word.upper()))) if code else ()
+                # One ordinary word in lower case is a word, even if something is called that.
+                name = normalize_alias(written) if length > 1 or word != word.lower() else ""
+                if keys or name:
+                    phrases.append(_Phrase(first + i, first + i + length, written, keys, name))
+        first += len(words)
+    return phrases
+
+
+def _may_be_code(word: str) -> bool:
+    if word.isdigit():
+        return len(word) > 4  # "14 days" and "2026" are not codes
+    return len(word) > 2 and (word.isupper() or any(c.isdigit() for c in word))
 
 
 def _exact(mention: Mention, how: str, found: tuple[GraphNode, ...]) -> Resolution:

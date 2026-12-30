@@ -21,9 +21,13 @@ class CaseSummaryOut(BaseModel):
     detected_at: datetime
     run: str | None  # what the workflow is doing
     late_orders: int | None  # if nobody acts
-    penalty: dict[str, str] | None
+    if_nothing: dict[str, str] | None  # expected cost over the scenarios
+    late_with_plan: int | None
+    spend: dict[str, str] | None  # what the proposed plan costs now
+    with_plan: dict[str, str] | None  # spend, and what the delays it leaves are expected to cost
     proposal: str | None  # the proposed strategy
     needs: str | None  # what a person has to do now
+    decide_by: datetime | None  # until when the plan waiting for a decision still works
 
 
 class CasePageOut(BaseModel):
@@ -110,3 +114,10 @@ class ReplanIn(_Command):
     max_spend: Decimal | None = Field(default=None, ge=0, le=Decimal(10) ** 12, decimal_places=2)
     excluded_suppliers: Ids = frozenset()
     protected_orders: Ids = frozenset()
+
+
+class UnreadEmailOut(BaseModel):
+    id: UUID
+    received_at: datetime
+    title: str
+    text: str

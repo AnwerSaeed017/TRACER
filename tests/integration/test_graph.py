@@ -298,4 +298,98 @@ async def test_mentions_resolve_from_certain_to_uncertain(graph: Graph) -> None:
     assert await resolve("Karachi Port", "PORT") == (Certainty.RESOLVED, [port])
     assert await resolve("Karachi Port") == (Certainty.UNKNOWN, [])  # not a supplier
     assert await resolve("Zenith") == (Certainty.UNKNOWN, [])
+    assert (await resolve("compon"))[0] is Certainty.AMBIGUOUS  # a part finds, never decides
+    assert await resolve("100%") == (Certainty.UNKNOWN, [])
     assert await resolve("!!!") == (Certainty.UNKNOWN, [])
+
+
+async def test_a_batch_answers_exactly_like_one_statement_after_the_other(
+    new_graph: Callable[[], Awaitable[Graph]],
+) -> None:
+    async def play(graph: Graph, *, together: bool) -> tuple[list[str], list[tuple[str, Any]]]:
+        maker = await graph.node("SUPPLIER", "Maker", "erp:M")
+        old = await graph.node("SUPPLIER", "Old name", "erp:O")
+        products = [await graph.node("PRODUCT", f"P{n}", f"erp:P{n}") for n in range(4)]
+        await graph.fact(maker, "SUPPLIES", products[0], properties=lead_time(5))
+        await graph.fact(old, "SUPPLIES", products[1], properties=lead_time(5))
+        await graph.registry.merge(
+            graph.tenant, old, into=maker, by=UserId.new(), reason="same company",
+            evidence_ids=[EvidenceId.new()],
+        )  # fmt: skip
+        verified = await graph.fact(maker, "SUPPLIES", products[2], properties=lead_time(9))
+        await graph.ledger.restate(
+            graph.tenant, verified.assertion.id, AssertionStatus.VERIFIED,
+            reason="asked them", evidence=[Evidence(EvidenceId.new())],
+        )  # fmt: skip
+        file = [
+            (maker, products[0], lead_time(5)),  # known
+            (maker, products[1], lead_time(5)),  # known under the merged name
+            (maker, products[2], lead_time(3)),  # against something stronger
+            (maker, products[3], lead_time(1)),  # new
+            (maker, products[3], lead_time(1)),  # the same row twice
+            (maker, products[0], lead_time(7)),  # changed ...
+            (maker, products[0], lead_time(5)),  # ... and back: the last row counts
+            (products[0], maker, {}),  # nonsense: a product supplies nobody
+        ]
+        statements = [
+            Statement(source_id=a, relation_key="SUPPLIES", target_id=b, properties=p,
+                      evidence=[Evidence(EvidenceId.new())])
+            for a, b, p in file
+        ]  # fmt: skip
+        outcomes: list[str] = []
+        if together:
+            for result in await graph.ledger.assert_facts(graph.tenant, statements):
+                refused = isinstance(result, OntologyError)
+                outcomes.append("refused" if refused else str(getattr(result, "outcome", result)))
+        else:
+            for statement in statements:
+                try:
+                    result = await graph.ledger.assert_fact(graph.tenant, statement)
+                    outcomes.append(str(result.outcome))
+                except OntologyError:
+                    outcomes.append("refused")
+        found = await graph.explorer.walk(graph.tenant, Walk(seeds=frozenset({maker}), max_depth=1))
+        now = sorted(
+            (
+                (f"{products.index(e.target_id)} {e.status}", dict(e.properties))
+                for e in found.edges
+            ),
+            key=str,
+        )
+        return outcomes, now
+
+    assert await play(await new_graph(), together=True) == await play(
+        await new_graph(), together=False
+    )
+
+
+async def test_a_text_is_read_with_the_names_and_codes_this_company_uses(graph: Graph) -> None:
+    """No code here follows a pattern of ours, and two of the names contain each other."""
+    await graph.node("SUPPLIER", "Müller Pumpen GmbH", "sap:0000104711")
+    await graph.node("PORT", "Port of Colombo", "tms:LKCMB")
+    await graph.node("WAREHOUSE", "Colombo", "wms:C1/A")
+    await graph.node("SHIPMENT", "Container MSKU7081", "tms:MSKU7081/2")
+    await graph.node("PRODUCT", "Valve", "sap:14", "shop:V-2.5b")
+    await graph.node("SUPPLIER", "Delta", "sap:900001")
+    await graph.node("SUPPLIER", "delta", "sap:900002")
+
+    async def named(text: str) -> list[tuple[str, str]]:
+        types = ("SUPPLIER", "SHIPMENT", "PRODUCT", "PORT", "FACILITY")
+        found = await graph.resolver.named_in(graph.tenant, text, types)
+        return [(type_key, key) for type_key, _, key in found]
+
+    assert await named(
+        "Congestion at the port of\nColombo: msku7081/2 waits. MÜLLER Pumpen GmbH (0000104711)"
+        " needs V-2.5b in Colombo."
+    ) == [
+        ("PORT", "LKCMB"),
+        ("SHIPMENT", "MSKU7081/2"),
+        ("SUPPLIER", "0000104711"),
+        ("SUPPLIER", "0000104711"),
+        ("PRODUCT", "V-2.5b"),
+        ("FACILITY", "C1/A"),
+    ]
+    # An ordinary word, a small number, a name two suppliers share, a name across two sentences.
+    assert await named("A valve is 14 days late. Delta says no. Port of. Colombo") == [
+        ("FACILITY", "C1/A")
+    ]

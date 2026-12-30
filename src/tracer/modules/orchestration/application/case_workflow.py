@@ -15,9 +15,9 @@ without it. No model output reaches a quantity, a cost, a limit, an approval or 
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Final, Protocol
@@ -25,7 +25,12 @@ from typing import Any, Final, Protocol
 from tracer.modules.decisioning.application.recovery_plans import RecoveryPlans
 from tracer.modules.decisioning.application.supply_holds import SupplyHolds, SupplyTakenError
 from tracer.modules.decisioning.domain.recovery_plan import RecoveryPlan
-from tracer.modules.decisioning.domain.values import MAX_ACTIONS, PlanContent, PlanStatus
+from tracer.modules.decisioning.domain.values import (
+    MAX_ACTIONS,
+    ActionKind,
+    PlanContent,
+    PlanStatus,
+)
 from tracer.modules.execution.application.plan_executor import ExecutionResult, PlanExecutor
 from tracer.modules.execution.domain.values import AttemptStatus
 from tracer.modules.knowledge.application.assertion_ledger import AssertionLedger, Statement
@@ -33,7 +38,7 @@ from tracer.modules.knowledge.application.entity_registry import EntityRegistry
 from tracer.modules.knowledge.domain.assertions import Evidence
 from tracer.modules.knowledge.domain.identity import ExternalIdentifier
 from tracer.modules.memory.application.episodic_memory import EpisodicMemory
-from tracer.modules.memory.domain.episode import Episode
+from tracer.modules.memory.domain.episode import Episode, Promise
 from tracer.modules.orchestration.application.actions import (
     actions_for,
     holds_for,
@@ -61,6 +66,7 @@ from tracer.modules.orchestration.application.views import (
     flows_from,
     limits_from,
     limits_view,
+    money,
     money_from,
     option_view,
     outcome_view,
@@ -79,6 +85,7 @@ from tracer.modules.reasoning.domain.recovery import (
     check,
     do_nothing,
     find_options,
+    made_later,
 )
 from tracer.modules.retrieval.application.evidence_index import EvidenceIndex, Question
 from tracer.modules.retrieval.domain.context import (
@@ -114,6 +121,13 @@ _AFFECTED_TYPES: Final = {
     "SUPPLIER", "SHIPMENT", "PRODUCT", "PORT", "CARRIER", "WAREHOUSE", "FACTORY"
 }  # fmt: skip
 NO_LIMITS: Final = Limits()
+NAMED_ACTIONS: Final = 3  # in the summary
+STRATEGY_NAMES: Final = {
+    Strategy.BALANCED.value: "lowest expected cost",
+    Strategy.CAUTIOUS.value: "safest in the worst case",
+    Strategy.NO_SPEND.value: "move only what we have",
+    Strategy.DO_NOTHING.value: "do nothing",
+}
 
 
 class Step(StrEnum):
@@ -302,16 +316,15 @@ class CaseWorkflow:
             find_options, self._s.planner, situation.network, situation.disruption,
             _scenarios(situation), limits,
         )  # fmt: skip
-        views = []
-        for i, option in enumerate(options):
-            views.append(option_view(option, actions_for(option, situation), recommended=i == 0))
+        baseline = do_nothing(situation.network, situation.disruption, _scenarios(situation))
+        views = [
+            option_view(o, actions_for(o, situation), situation, baseline, recommended=i == 0)
+            for i, o in enumerate(options)
+        ]
         await self._s.analyses.save(
             tenant,
             case_id,
-            _impact(
-                situation,
-                do_nothing(situation.network, situation.disruption, _scenarios(situation)),
-            )
+            _impact(situation, baseline)
             | {
                 "options": {
                     "computed_at": self._s.clock.now().isoformat(),
@@ -352,7 +365,9 @@ class CaseWorkflow:
             )
             return
         if len(actions) > MAX_ACTIONS:
-            raise BusinessRuleError(f"this plan needs {len(actions)} actions; split the case")
+            raise BusinessRuleError(
+                f"this plan needs {len(actions)} actions, more than {MAX_ACTIONS}"
+            )
         baseline = do_nothing(situation.network, situation.disruption, _scenarios(situation))
         now = self._s.clock.now()
         content = PlanContent(
@@ -366,7 +381,7 @@ class CaseWorkflow:
         plan = await self._s.plans.propose(
             case.tenant_id, case.id, content, check(option, baseline, limits)
         )
-        view = option_view(option, actions, recommended=False)
+        view = option_view(option, actions, situation, baseline, recommended=False)
         await self._s.analyses.save(
             case.tenant_id,
             case.id,
@@ -432,11 +447,14 @@ class CaseWorkflow:
         plan = await self._s.plans.for_case(tenant, case_id)
         if not case.is_open:
             attempts = await self._s.executor.attempts(tenant, plan.id) if plan else ()
+            # Goods stay reserved only if we know they were used. Closing a plan that waited to be
+            # carried out by hand means that it was not: what a person did book after all is in the
+            # next import, while a transfer nobody made would hide a late order from other cases.
             execution = (await self._s.analyses.read(tenant, case_id)).get("execution") or {}
-            if execution.get("result") != ExecutionResult.BY_HAND and not any(
+            if execution.get("result") != ExecutionResult.COMPLETED and not any(
                 a.status is AttemptStatus.COMMITTED for a in attempts
             ):
-                await self._s.holds.release(tenant, case_id)  # else the goods may really be used
+                await self._s.holds.release(tenant, case_id)
             if case.status is CaseStatus.DISMISSED:  # a false alarm must not reach other cases
                 await self._s.analyses.save(tenant, case_id, {"finding": None})
             return Step.END
@@ -566,6 +584,11 @@ class CaseWorkflow:
                 currency=proposal["spend"]["currency"],
                 summary=summary[:2000],
                 happened_at=self._s.clock.now(),
+                promises=tuple(
+                    Promise(o["id"], o["label"], datetime.fromisoformat(o["complete_at"]))
+                    for o in proposal["likely"]["orders"]
+                    if o["complete_at"]
+                ),
             )
         )
         if not done:
@@ -598,7 +621,8 @@ def _impact(situation: Situation, baseline: Option) -> dict[str, Any]:
     return {
         "situation": situation_view(situation),
         "finding": finding_view(situation),  # for other cases to count with
-        "impact": outcome_view(baseline.likely, attributions),
+        "impact": outcome_view(baseline.likely, attributions)
+        | {"expected_total": money(baseline.expected_total)},
     }
 
 
@@ -634,13 +658,26 @@ def _rationale(option: Option, baseline: Option) -> str:
     late, before = len(option.likely.late_orders), len(baseline.likely.late_orders)
     expected, worst = amount_text(baseline.expected_total), amount_text(baseline.worst_total)
     if option.strategy is Strategy.DO_NOTHING:
-        return f"No intervention pays off. Late orders: {before}. Expected cost: {expected}."
+        return f"Nothing is moved or bought. Late orders: {before}. Expected cost: {expected}."
     return (
-        f"Late orders: {late} instead of {before}. "
+        f"Late orders: {late}{'' if late == before else f' instead of {before}'}. "
         f"Expected total cost {amount_text(option.expected_total)} instead of {expected}; "
         f"in the worst scenario {amount_text(option.worst_total)} instead of {worst}. "
         f"Spend now: {amount_text(option.spend)}."
+        + _sacrifice([o.label for o in made_later(option, baseline)])
     )
+
+
+def _sacrifice(orders: Sequence[str]) -> str:
+    if not orders:
+        return ""
+    named = ", ".join(orders[:NAMED_ACTIONS])
+    more = f" and {len(orders) - NAMED_ACTIONS} more" if len(orders) > NAMED_ACTIONS else ""
+    return f" This makes other orders later than if nobody acts: {named}{more}."
+
+
+def _days(number: int) -> str:
+    return f"{number} day{'' if number == 1 else 's'}"
 
 
 def _facts(analysis: Mapping[str, Any]) -> list[ContextItem]:
@@ -651,27 +688,26 @@ def _facts(analysis: Mapping[str, Any]) -> list[ContextItem]:
     def fact(text: str, source: str) -> None:
         facts.append(ContextItem(text, source))
 
-    delayed = [f"{s['label']} by {s['delay_days']} days" for s in situation["shipments"]]
+    delayed = [f"{s['label']} by {_days(s['delay_days'])}" for s in situation["shipments"]]
     if delayed:
         fact(f"Delayed: {', '.join(delayed)}.", "graph")
     if situation["stock_on_hold"]:
         fact(f"Stock on hold: {', '.join(situation['stock_on_hold'])}.", "graph")
-    penalty = impact["penalty"]
     if impact["late_orders"]:
         text = (
             f"If nobody acts, late orders: {impact['late_orders']} of {len(impact['orders'])}, "
-            f"costing {amount_text(money_from(penalty))}."
+            f"expected cost {amount_text(money_from(impact['expected_total']))}."
         )
     else:
         text = "If nobody acts, no order is late."
     fact(text, "deduction")
     for order in [o for o in impact["orders"] if o["late_days"]][:5]:
         why = (
-            f" It would be {order['without_disruption']} days late anyway."
+            f" It would be {_days(order['without_disruption'])} late anyway."
             if order["without_disruption"]
             else ""
         )
-        fact(f"{order['label']} would be {order['late_days']} days late.{why}", "deduction")
+        fact(f"{order['label']} would be {_days(order['late_days'])} late.{why}", "deduction")
     diagnosis = analysis["diagnosis"]
     first = diagnosis["hypotheses"][0]
     if diagnosis["verdict"] == "supported":
@@ -684,17 +720,26 @@ def _facts(analysis: Mapping[str, Any]) -> list[ContextItem]:
     if chosen is None:
         fact("No action is needed.", "planner")
     else:
+        # What costs money or cannot be taken back first; the full list stands next to the decision.
+        actions = sorted(
+            chosen["actions"], key=lambda a: a["kind"] == ActionKind.REALLOCATE_INVENTORY
+        )
+        more = len(actions) - NAMED_ACTIONS
         fact(
-            f"Proposed ({chosen['strategy'].replace('_', ' ')}): "
-            + "; ".join(a["description"] for a in chosen["actions"][:8])
+            f"Proposed ({STRATEGY_NAMES[chosen['strategy']]}): "
+            + "; ".join(a["description"] for a in actions[:NAMED_ACTIONS])
+            + (f"; and {more} more" if more > 0 else "")
             + f". Spend now {amount_text(money_from(chosen['spend']))}, "
             f"late orders {chosen['likely']['late_orders']}, expected total cost "
             f"{amount_text(money_from(chosen['expected_total']))}, "
-            f"worst case {amount_text(money_from(chosen['worst_total']))}.",
+            f"worst case {amount_text(money_from(chosen['worst_total']))}."
+            + _sacrifice(chosen["made_later"]),
             "planner",
         )
     for note in situation["assumptions"]:
         fact(f"Assumption: {note}.", "policy")
     for gap in situation["gaps"]:
         fact(f"Missing data: {gap}.", "graph")
+    if not situation["gaps"]:  # said, so that nobody has to conclude it from silence
+        fact("No data was missing.", "graph")
     return facts

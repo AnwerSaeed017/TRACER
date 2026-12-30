@@ -36,6 +36,7 @@ from sqlalchemy import CursorResult, and_, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
+from tracer.platform.database.tenancy import tenant_scope
 from tracer.platform.messaging.envelope import EventEnvelope
 from tracer.platform.messaging.models import OutboxEventRecord, OutboxStatus
 from tracer.shared.clock import Clock
@@ -182,9 +183,10 @@ class OutboxDispatcher:
     async def deliver(self, claimed: ClaimedEvent) -> Outcome:
         envelope = claimed.envelope
         try:
-            for handler in self._handlers:
-                if envelope.event_type in handler.event_types:
-                    await handler.handle(envelope)
+            with tenant_scope(envelope.tenant_id):
+                for handler in self._handlers:
+                    if envelope.event_type in handler.event_types:
+                        await handler.handle(envelope)
         except Exception as error:  # every failure is classified, none escapes the worker
             return await self._settle_failure(claimed, error)
         return await self._settle(

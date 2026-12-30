@@ -32,6 +32,7 @@ from tracer.entrypoints.simulator.app import create_simulator
 from tracer.platform.configuration.settings import ENV_FILE
 from tracer.platform.database.engine import create_engine, create_session_factory
 from tracer.platform.database.migrations import current_revision, head_revision
+from tracer.platform.database.tenancy import every_tenant, work_for
 from tracer.shared.clock import FrozenClock
 from tracer.shared.identifiers import TenantId
 
@@ -155,8 +156,10 @@ async def world(
         ],
     )
     container = build_container(settings, FrozenClock(T0), connector_client=client)
-    await container.ontology_registry.adopt_core(tenant, namespace="nwi", published_by="tests")
+    with every_tenant():
+        await container.ontology_registry.adopt_core(tenant, namespace="nwi", published_by="tests")
     await container.access.create_tenant("Northwind Industrial", tenant)
+    work_for(tenant.value)  # from here on, every test sees the database as this tenant does
     world = World(container, client, tenant)
     await world.load_company()
     yield world

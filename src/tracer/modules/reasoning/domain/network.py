@@ -93,7 +93,7 @@ class Network:
     shipments: tuple[InboundShipment, ...] = ()
     orders: tuple[Order, ...] = ()
     offers: tuple[Offer, ...] = ()
-    promised: tuple["Flow", ...] = ()  # inbound goods an earlier plan already gave to an order
+    promised: tuple["Flow", ...] = ()  # goods still to come that an earlier plan gave to an order
     horizon_days: int = 60  # "never delivered" counts as this many days late
 
     def __post_init__(self) -> None:

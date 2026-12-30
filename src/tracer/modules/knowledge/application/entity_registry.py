@@ -25,7 +25,7 @@ So "merge S" holds S's lock while it measures S's tree (after taking the lock, s
 committed change) and no concurrent operation can deepen that tree until it commits.
 """
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -228,6 +228,16 @@ class EntityRegistry:
         async with self._unit_of_work() as uow:
             canonical_id = (await canonical_ids(uow.nodes, tenant_id, {node_id}))[node_id]
             return await self._require(uow, tenant_id, canonical_id)
+
+    async def find_by_identifiers(
+        self, tenant_id: TenantId, type_key: str, identifiers: Collection[ExternalIdentifier]
+    ) -> dict[ExternalIdentifier, GraphNode]:
+        """The canonical nodes of all known identifiers, in a fixed number of queries."""
+        async with self._unit_of_work() as uow:
+            found = await uow.nodes.nodes_for_identifiers(tenant_id, type_key, identifiers)
+            canonical = await canonical_ids(uow.nodes, tenant_id, set(found.values()))
+            nodes = await uow.nodes.get_many(tenant_id, set(canonical.values()))
+        return {identifier: nodes[canonical[i]] for identifier, i in found.items()}
 
     async def find_by_identifier(
         self, tenant_id: TenantId, type_key: str, identifier: ExternalIdentifier

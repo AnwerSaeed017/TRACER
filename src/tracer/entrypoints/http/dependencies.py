@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from tracer.bootstrap.composition_root import Container
 from tracer.modules.governance.domain.access import Principal
+from tracer.platform.database.tenancy import work_for
 from tracer.shared.errors import AuthenticationError
 
 _bearer = HTTPBearer(auto_error=False, description="A token from `tracer token issue`")
@@ -26,7 +27,9 @@ async def get_principal(
     """Who is calling. The tenant always comes from here, never from a path or a body."""
     if credentials is None:
         raise AuthenticationError
-    return await container.access.authenticate(credentials.credentials)
+    principal = await container.access.authenticate(credentials.credentials)
+    work_for(principal.tenant_id.value)
+    return principal
 
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]

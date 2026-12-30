@@ -7,11 +7,11 @@ extractor has a measured baseline to beat (M9). Its limits are deliberate and kn
   first (a "port closed" email that also says "delay" is port congestion, not a mere delay);
   no phrase -> no report (UNRECOGNISED), never a guess;
 - **summary**: the subject, or the first non-empty body line;
-- **references**: identifiers that look like TRACER-style business keys (SUP-001, SHIP-501,
-  SKU-P9, ORD-101); other numbering schemes are not recognised (a per-tenant pattern list is
-  configuration, for when a real customer's formats are known). For a kind that *is* one party's
-  problem, only the party in a sentence that states the problem counts, if there is one: others
-  are bystanders ("PORT-QAS still has free berths");
+- **references**: what the company's own master data knows by a code or name in the text (handed
+  in), plus codes that look like SUP-001, SHIP-501, SKU-P9 or ORD-101 even if nothing is known by
+  them: the case then says so. For a kind that *is* one party's problem, only the party in a
+  sentence that states the problem counts, if there is one: others are bystanders ("PORT-QAS still
+  has free berths");
 - **impact window**: only a stated number of days, counted from when the email was sent (dates in
   free text are too ambiguous for rules).
 
@@ -19,9 +19,11 @@ The text is only matched against fixed patterns; nothing in it is executed or ob
 """
 
 import re
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Final
 
+from tracer.modules.ingestion.application.email_intake import REFERENCE_TYPES
 from tracer.modules.ingestion.application.intake import ReportFields
 from tracer.modules.ingestion.domain.email import ParsedEmail
 from tracer.modules.ingestion.domain.report import MAX_KEYS_PER_KIND, ExternalReferences
@@ -87,17 +89,24 @@ def _kind(text: str) -> str | None:
     return None
 
 
-def _keys(pattern: re.Pattern[str], text: str) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(pattern.findall(text)))[:MAX_KEYS_PER_KIND]
+def _keys(field: str, text: str, known: Sequence[tuple[str, str, str]]) -> tuple[str, ...]:
+    """What this text names of one type."""
+    plain = " ".join(text.upper().split())
+    named = [
+        key
+        for type_key, written, key in known
+        if type_key == REFERENCE_TYPES[field] and written.upper() in plain
+    ]
+    return tuple(dict.fromkeys(named + _KEY_PATTERNS[field].findall(text)))[:MAX_KEYS_PER_KIND]
 
 
-def _references(text: str, kind: str) -> ExternalReferences:
-    found = {name: _keys(pattern, text) for name, pattern in _KEY_PATTERNS.items()}
+def _references(text: str, kind: str, known: Sequence[tuple[str, str, str]]) -> ExternalReferences:
+    found = {field: _keys(field, text, known) for field in _KEY_PATTERNS}
     if party := _PROBLEM_PARTY.get(kind):
         phrases = dict(KIND_RULES)[kind]
         sentences = (" ".join(s.lower().split()) for s in _SENTENCE_END.split(text))
         stated = " ".join(s for s in sentences if any(p in s for p in phrases)).upper()
-        found[party] = _keys(_KEY_PATTERNS[party], stated) or found[party]
+        found[party] = _keys(party, stated, known) or found[party]
     return ExternalReferences(**found)
 
 
@@ -109,8 +118,10 @@ def _summary(email: ParsedEmail) -> str:
 
 
 class KeywordDisruptionExtractor:
-    def extract(self, email: ParsedEmail) -> ReportFields | None:
-        text = f"{email.subject}\n\n{email.body_text}"
+    def extract(
+        self, email: ParsedEmail, known: Sequence[tuple[str, str, str]] = ()
+    ) -> ReportFields | None:
+        text = email.readable_text
         kind = _kind(text)
         summary = _summary(email)
         if kind is None or not summary:
@@ -122,5 +133,5 @@ class KeywordDisruptionExtractor:
             summary=summary,
             impact_start=email.sent_at if days else None,
             impact_end=email.sent_at + timedelta(days=days) if email.sent_at and days else None,
-            references=_references(text, kind),
+            references=_references(text, kind, known),
         )

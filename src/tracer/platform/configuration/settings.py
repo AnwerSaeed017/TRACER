@@ -68,6 +68,26 @@ class Connector(BaseModel):
     token: SecretStr
 
 
+class IdentityProvider(BaseModel):
+    """One company's OpenID Connect provider (Entra ID, Okta, Google, Keycloak ...).
+
+    [{"name": "acme", "label": "Acme", "tenant_id": "<uuid>", "issuer": "https://...",
+      "client_id": "...", "client_secret": "...", "roles": {"<group>": "approver"}}]
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,40}$")
+    label: str = Field(min_length=1, max_length=60)  # on the button
+    tenant_id: UUID
+    issuer: str = Field(pattern=r"^https://|^http://(localhost|127\.0\.0\.1|[a-z-]+)(:\d+)?(/|$)")
+    client_id: str
+    client_secret: SecretStr
+    scope: str = "openid profile email"
+    groups_claim: str = "groups"
+    roles: dict[str, Literal["viewer", "planner", "approver", "admin"]] = Field(min_length=1)
+
+
 ModelProviderName = Literal["none", "groq", "gemini", "ollama"]
 
 
@@ -77,6 +97,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8-sig",  # tolerate a byte-order mark written by Windows tools
         extra="ignore",  # env/.env also holds settings for later modules
         frozen=True,
+        env_ignore_empty=True,  # compose passes every setting, set or not
         hide_input_in_errors=True,  # a bad DATABASE_URL must not print its password
     )
 
@@ -86,6 +107,7 @@ class Settings(BaseSettings):
 
     http_host: str = "127.0.0.1"
     http_port: int = Field(default=8000, ge=1, le=65535)
+    http_processes: int = Field(default=1, ge=1, le=32)  # one uses one CPU
 
     database_url: SecretStr
     database_pool_size: int = Field(default=5, ge=1, le=50)
@@ -110,6 +132,10 @@ class Settings(BaseSettings):
     connectors: tuple[Connector, ...] = ()
     connector_timeout_seconds: float = Field(default=20.0, gt=0, le=120)
 
+    identity_providers: tuple[IdentityProvider, ...] = ()
+    # Anybody who opens the page may use this tenant. For demonstrations with invented data only.
+    demo_tenant: UUID | None = None
+
     # "none": every step uses its deterministic way. A model only reads signals and writes texts.
     agent_llm_provider: ModelProviderName = "none"
     agent_llm_model: str = ""
@@ -126,16 +152,19 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = Field(default=60.0, gt=0, le=300)
     llm_daily_token_budget: int = Field(default=200_000, ge=0)
 
-    planner_time_limit_seconds: float = Field(default=5.0, gt=0, le=60)
+    planner_time_limit_seconds: float = Field(default=15.0, gt=0, le=60)
+    workflow_concurrency: int = Field(default=4, ge=1, le=32)  # cases one worker works on at once
     workflow_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
     web_dir: Path = Path("apps/web/dist")  # the built web app, served if it exists
 
-    @field_validator("webhook_sources")
+    @field_validator("webhook_sources", "identity_providers")
     @classmethod
-    def _unique_source_names(cls, value: tuple[WebhookSource, ...]) -> tuple[WebhookSource, ...]:
-        names = [source.name for source in value]
+    def _unique_names[T: (WebhookSource, IdentityProvider)](
+        cls, value: tuple[T, ...]
+    ) -> tuple[T, ...]:
+        names = [item.name for item in value]
         if len(names) != len(set(names)):
-            raise ValueError("webhook source names must be unique")
+            raise ValueError("names must be unique")
         return value
 
     @field_validator("database_url")

@@ -9,13 +9,18 @@
     RECORDED      nothing was believed about this period
 
 A model (INFERRED) can therefore never overwrite what a source reported or a person verified.
+
+``assert_facts`` is the same for a whole export. Facts that are new or already believed (nearly all
+of them, every hour) share a few statements; anything that changes a belief takes the way above.
 """
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
+from itertools import batched
 from typing import Final
 
 from tracer.modules.knowledge.application.canonical import canonical_ids
@@ -33,10 +38,16 @@ from tracer.modules.knowledge.domain.identity import GraphNodeId
 from tracer.modules.knowledge.domain.ontology import OntologyError
 from tracer.modules.knowledge.domain.resolved import ResolvedOntology
 from tracer.shared.clock import Clock
-from tracer.shared.errors import ConcurrencyConflictError, InvalidValueError, NotFoundError
+from tracer.shared.errors import (
+    ConcurrencyConflictError,
+    DomainError,
+    InvalidValueError,
+    NotFoundError,
+)
 from tracer.shared.identifiers import TenantId
 
 MAX_HISTORY: Final = 100
+BATCH_SIZE: Final = 500  # facts per transaction of an import
 
 
 class Outcome(StrEnum):
@@ -112,20 +123,7 @@ class AssertionLedger:
             canonical = await canonical_ids(uow.nodes, tenant_id, set(ends))
             source, target = (canonical[i] for i in ends)
             nodes = await uow.nodes.get_many(tenant_id, {source, target})
-            new = Assertion(
-                id=AssertionId.new(),
-                tenant_id=tenant_id,
-                relation_key=statement.relation_key,
-                source_id=source,
-                target_id=target,
-                properties=statement.properties,
-                valid_from=statement.valid_from,
-                valid_to=statement.valid_to,
-                recorded_from=self._clock.now(),
-                status=statement.status,
-                confidence=statement.confidence,
-                validated_under=ontology.snapshot_id,
-            )
+            new = self._assertion(tenant_id, statement, source, target, ontology)
             problems = ontology.validate_relation(
                 new.relation_key, nodes[source].type_key, nodes[target].type_key, new.properties
             )
@@ -136,7 +134,7 @@ class AssertionLedger:
             members = await uow.nodes.merged_into(tenant_id, {source, target})
             current = await uow.assertions.current(
                 tenant_id,
-                new.relation_key,
+                {new.relation_key},
                 {n for n, root in members.items() if root == source},
                 {n for n, root in members.items() if root == target},
             )
@@ -144,6 +142,110 @@ class AssertionLedger:
             result = await self._record(uow, new, overlapping, statement.evidence)
             await uow.commit()
         return result
+
+    async def assert_facts(
+        self, tenant_id: TenantId, statements: Sequence[Statement]
+    ) -> list[StatementResult | DomainError]:
+        """One answer per statement, in order: what happened, or why it was refused."""
+        results: dict[int, StatementResult | DomainError] = {}
+        for numbers in batched(range(len(statements)), BATCH_SIZE):
+            # If somebody else is writing the same facts: one by one, below.
+            with suppress(ConcurrencyConflictError):
+                results |= await self._assert_ordinary(
+                    tenant_id, {n: statements[n] for n in numbers}
+                )
+        for number, statement in enumerate(statements):
+            if number not in results:
+                try:
+                    results[number] = await self.assert_fact(tenant_id, statement)
+                except DomainError as error:
+                    results[number] = error
+        return [results[n] for n in range(len(statements))]
+
+    async def _assert_ordinary(
+        self, tenant_id: TenantId, statements: Mapping[int, Statement]
+    ) -> dict[int, StatementResult | DomainError]:
+        """Stores what is new and confirms what is believed. Leaves out everything else."""
+        ontology = await self._ontologies.resolve_for_tenant(tenant_id)
+        results: dict[int, StatementResult | DomainError] = {}
+        added: list[tuple[Assertion, Sequence[Evidence]]] = []
+        confirmed: list[tuple[Assertion, Sequence[Evidence]]] = []
+        left_out: set[tuple[str, GraphNodeId, GraphNodeId]] = set()
+        async with self._unit_of_work() as uow:
+            ends = {i for s in statements.values() for i in (s.source_id, s.target_id)}
+            canonical = await canonical_ids(uow.nodes, tenant_id, ends)
+            nodes = await uow.nodes.get_many(tenant_id, set(canonical.values()))
+            members = await uow.nodes.merged_into(tenant_id, set(canonical.values()))
+            believed: dict[tuple[str, GraphNodeId, GraphNodeId], list[Assertion]] = {}
+            for old in await uow.assertions.current(
+                tenant_id,
+                {s.relation_key for s in statements.values()},
+                members.keys(),
+                members.keys(),
+                lock=False,  # nothing is closed here
+            ):
+                fact = (old.relation_key, members[old.source_id], members[old.target_id])
+                believed.setdefault(fact, []).append(old)
+            for number, statement in statements.items():
+                source, target = canonical[statement.source_id], canonical[statement.target_id]
+                fact = (statement.relation_key, source, target)
+                known = believed.setdefault(fact, [])
+                problems = ontology.relation_creation_problems(
+                    statement.relation_key
+                ) or ontology.validate_relation(
+                    statement.relation_key,
+                    nodes[source].type_key,
+                    nodes[target].type_key,
+                    statement.properties,
+                )
+                if problems:
+                    results[number] = OntologyError(problems)
+                    continue
+                new = self._assertion(tenant_id, statement, source, target, ontology)
+                if fact in left_out:
+                    continue  # what this file says about one fact is applied in its order
+                if not known:
+                    added.append((new, statement.evidence))
+                    results[number] = StatementResult(Outcome.RECORDED, new)
+                    known.append(new)  # the same fact again in this file is not new any more
+                elif (
+                    len(known) == 1
+                    and known[0].already_states(new)
+                    and not new.stronger_than(known[0])
+                ):
+                    confirmed.append((known[0], statement.evidence))
+                    results[number] = StatementResult(Outcome.CORROBORATED, known[0])
+                else:
+                    left_out.add(fact)
+            now = self._clock.now()
+            if added:
+                await uow.assertions.replace([], added, at=now)
+            await uow.assertions.add_evidence(confirmed, at=now)
+            await uow.commit()
+        return results
+
+    def _assertion(
+        self,
+        tenant_id: TenantId,
+        statement: Statement,
+        source: GraphNodeId,
+        target: GraphNodeId,
+        ontology: ResolvedOntology,
+    ) -> Assertion:
+        return Assertion(
+            id=AssertionId.new(),
+            tenant_id=tenant_id,
+            relation_key=statement.relation_key,
+            source_id=source,
+            target_id=target,
+            properties=statement.properties,
+            valid_from=statement.valid_from,
+            valid_to=statement.valid_to,
+            recorded_from=self._clock.now(),
+            status=statement.status,
+            confidence=statement.confidence,
+            validated_under=ontology.snapshot_id,
+        )
 
     async def _record(
         self,
@@ -157,13 +259,13 @@ class AssertionLedger:
         new = replace(new, recorded_from=now)
         for old in overlapping:
             if old.already_states(new) and not new.stronger_than(old):
-                await uow.assertions.add_evidence(old, evidence, at=now)
+                await uow.assertions.add_evidence([(old, evidence)], at=now)
                 return StatementResult(Outcome.CORROBORATED, old)
         stronger = next((a for a in overlapping if a.stronger_than(new)), None)
         if stronger is not None:
             against = [Evidence(e.source_id, Stance.CONTRADICTS, e.excerpt) for e in evidence]
             if stronger.status is AssertionStatus.DISPUTED:
-                await uow.assertions.add_evidence(stronger, against, at=now)
+                await uow.assertions.add_evidence([(stronger, against)], at=now)
                 return StatementResult(Outcome.DISPUTED, stronger)
             disputed = restated(
                 stronger,

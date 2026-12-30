@@ -41,12 +41,15 @@ class DisruptionCases:
         tenant_id: TenantId,
         *,
         statuses: Collection[CaseStatus] = ALL_STATUSES,
+        text: str | None = None,
         after: DisruptionCaseId | None = None,
         limit: int,
     ) -> CasePage:
         async with self._unit_of_work(MessageContext()) as uow:
             before = None if after is None else await _require(uow, tenant_id, after)
-            found = await uow.cases.page(tenant_id, statuses, before=before, limit=limit + 1)
+            found = await uow.cases.page(
+                tenant_id, statuses, text=text, before=before, limit=limit + 1
+            )
         page = tuple(found[:limit])
         return CasePage(page, page[-1].id if len(found) > limit else None)
 

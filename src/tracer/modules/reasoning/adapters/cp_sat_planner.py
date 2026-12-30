@@ -10,13 +10,19 @@ Decisions are taken now and hold in every scenario; only the lateness differs pe
                                 it is the same shipment.
     late[order, scenario]    >= lateness of every source it uses; the horizon if anything is short
 
+A disruption at a large company touches hundreds of orders, but mostly many small problems at
+once: ``independent_parts`` takes them apart, each is solved to the end, and parts where nothing is
+late are not solved at all. Only a spending limit ties them together.
+
 Amounts are scaled to integers exactly (no floats, no rounding). Each strategy is solved twice:
 first its goal, then, without giving any of that up, the smallest expected cost and the fewest
 changes to what would happen anyway, so equal plans always resolve the same way.
 """
 
+import time
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Final
@@ -34,7 +40,8 @@ from tracer.modules.reasoning.domain.network import (
 )
 from tracer.modules.reasoning.domain.recovery import Limits, Scenario, Strategy, do_nothing
 
-DEFAULT_TIME_LIMIT_SECONDS: Final = 5.0
+DEFAULT_TIME_LIMIT_SECONDS: Final = 15.0
+MIN_SECONDS: Final = 1.0
 TIDY_STEPS: Final = 0.5
 _SOLVED: Final = (cp_model.OPTIMAL, cp_model.FEASIBLE)
 
@@ -51,32 +58,119 @@ class CpSatPlanner:
         limits: Limits,
         strategy: Strategy,
     ) -> tuple[tuple[Flow, ...], frozenset[str], bool] | None:
+        whole = limits.max_spend is not None and strategy is not Strategy.NO_SPEND
+        parts = [network] if whole else independent_parts(network, disruption)
+        end = time.monotonic() + self._time_limit
+        flows: list[Flow] = []
+        fast: set[str] = set()
+        proven = True
+        for part in parts:  # smallest first: the largest gets the time the others leave
+            baseline = do_nothing(part, disruption, scenarios)
+            if baseline.worst_total.amount == 0:
+                flows += baseline.flows
+                continue
+            seconds = max(end - time.monotonic(), MIN_SECONDS)
+            solved = self._solve_part(part, disruption, scenarios, limits, strategy, seconds)
+            if solved is None:
+                return None
+            flows += solved[0]
+            fast |= solved[1]
+            proven = proven and solved[2]
+        return tuple(flows), frozenset(fast), proven
+
+    def _solve_part(
+        self,
+        network: Network,
+        disruption: Disruption,
+        scenarios: Sequence[Scenario],
+        limits: Limits,
+        strategy: Strategy,
+        seconds: float,
+    ) -> tuple[tuple[Flow, ...], frozenset[str], bool] | None:
         built = _Model(network, disruption, scenarios, limits)
         model = built.model
         if strategy is Strategy.NO_SPEND:
             model.add(built.spend == 0)
         goal = built.worst if strategy is Strategy.CAUTIOUS else built.expected
         model.minimize(goal)
-        solver = self._solver()
+        baseline = net(network, disruption)
+        built.start_from(baseline)  # always possible, so there is always an answer
+        solver = _solver(seconds)
         status = solver.solve(model)
         if status not in _SOLVED:
             return None
         proven = status == cp_model.OPTIMAL
         first = built.read(solver)
+        built.start_from(first[0], first[1])
         # Same goal value, then cheapest in expectation, then least change.
         model.add(goal <= round(solver.objective_value))
-        model.minimize(built.expected * (len(built.used) + 1) + built.changes)
-        tidy = self._solver()
+        model.minimize(built.expected * (len(built.used) + 1) + built.changes(baseline))
+        tidy = _solver(seconds)
         # Not worth much waiting. Counted in the solver's own steps: the same on every machine.
         tidy.parameters.max_deterministic_time = TIDY_STEPS
         return (*(built.read(tidy) if tidy.solve(model) in _SOLVED else first), proven)
 
-    def _solver(self) -> cp_model.CpSolver:
-        solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = self._time_limit
-        solver.parameters.num_workers = 1  # one worker and a fixed seed: same input, same plan
-        solver.parameters.random_seed = 7
-        return solver
+
+def _solver(seconds: float) -> cp_model.CpSolver:
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = seconds
+    solver.parameters.num_workers = 1  # one worker and a fixed seed: same input, same plan
+    solver.parameters.random_seed = 7
+    # Fixed charges and "as late as the last delivery" have a weak relaxation without it.
+    solver.parameters.linearization_level = 2
+    return solver
+
+
+def independent_parts(network: Network, disruption: Disruption) -> list[Network]:
+    """The network split where no decision about one part changes another, smallest first.
+
+    Products belong together if one order needs both, or if one shipment that could be expedited
+    carries both. Any other shipment has its own quantity of each product, so it does not count.
+    """
+    leader = {p: p for o in network.orders for p in o.needs}
+
+    def find(product: str) -> str:
+        while leader[product] != product:
+            leader[product] = leader[leader[product]]
+            product = leader[product]
+        return product
+
+    def join(products: Iterable[str]) -> None:
+        needed = [p for p in products if p in leader]
+        for other in needed[1:]:
+            leader[find(other)] = find(needed[0])
+
+    orders = {o.id: o for o in network.orders}
+    lots = {lot.id: lot for lot in network.lots}
+    for order in network.orders:
+        join(order.needs)
+    for shipment in network.shipments:
+        if shipment.expedite_cost is not None and disruption.delay_days.get(shipment.id):
+            join(shipment.carries)
+    for r in network.reservations:
+        if r.order_id in orders and r.lot_id in lots:
+            join([lots[r.lot_id].product_id, *orders[r.order_id].needs])
+    parts: dict[str, set[str]] = defaultdict(set)
+    for product in leader:
+        parts[find(product)].add(product)
+    needing: dict[str, list[Order]] = defaultdict(list)
+    for order in network.orders:
+        if order.needs:
+            needing[find(next(iter(order.needs)))].append(order)
+    return [
+        replace(
+            network,
+            lots=tuple(lot for lot in network.lots if lot.product_id in products),
+            shipments=tuple(
+                replace(s, carries={p: q for p, q in s.carries.items() if p in products})
+                for s in network.shipments
+                if not products.isdisjoint(s.carries)
+            ),
+            orders=tuple(needing[key]),
+            offers=tuple(o for o in network.offers if o.product_id in products),
+        )
+        for key, products in sorted(parts.items(), key=lambda part: len(needing[part[0]]))
+    ]
 
 
 def _digits(values: Iterable[Decimal]) -> int:
@@ -155,16 +249,26 @@ class _Model:
         self.expected = self.spend * 100 + cp_model.LinearExpr.sum(
             [p * s.percent for p, s in zip(penalties, scenarios, strict=True)]
         )
-        self.worst = self.model.new_int_var(0, 2**60, "")
-        for penalty in penalties:
-            self.model.add(self.worst >= self.spend + penalty)
+        # For one plan, a longer delay is never cheaper: the longest scenario is the worst case.
+        longest = max(range(len(scenarios)), key=lambda i: scenarios[i].extra_days)
+        self.worst = self.spend + penalties[longest]
 
-        baseline = net(network, disruption)
-        usual = {(f.order_id, f.product_id, f.source, f.source_id) for f in baseline}
-        self.changes = cp_model.LinearExpr.sum(
-            [u for key, u in self.used.items() if key not in usual]
-        )
         self._protect(limits, disruption, scenarios)
+
+    def changes(self, baseline: Iterable[Flow]) -> cp_model.LinearExpr:
+        """How many quantities, per order and source, differ from what would happen anyway. Moving
+        goods between sources an order already uses is work for someone too. Added only when it is
+        minimised: the first, hard search is slower with it."""
+        usual = {(f.order_id, f.product_id, f.source, f.source_id): f.quantity for f in baseline}
+        changed = []
+        for key, x in self._x.items():
+            if key not in usual:
+                changed.append(self.used[key])
+                continue
+            differs = self.model.new_bool_var("")
+            self.model.add(x == self._units(usual[key])).only_enforce_if(~differs)
+            changed.append(differs)
+        return cp_model.LinearExpr.sum(changed)
 
     # -------------------------------------------------------------- constraints
 
@@ -275,6 +379,17 @@ class _Model:
             for order in outcome.orders:
                 if order.order_id in limits.protected_orders:
                     self.model.add(self._late[order.order_id, i] <= order.late_days)
+
+    def start_from(self, flows: Iterable[Flow], fast: frozenset[str] = frozenset()) -> None:
+        """A plan to improve on: a hint for the solver, never a constraint."""
+        taken = {(f.order_id, f.product_id, f.source, f.source_id): f.quantity for f in flows}
+        self.model.clear_hints()  # type: ignore[no-untyped-call]
+        for key, x in self._x.items():
+            quantity = self._units(taken.get(key, Decimal(0)))
+            self.model.add_hint(x, quantity)
+            self.model.add_hint(self.used[key], quantity > 0)
+        for shipment, chosen in self._fast.items():
+            self.model.add_hint(chosen, shipment in fast)
 
     # ------------------------------------------------------------------ scaling
 

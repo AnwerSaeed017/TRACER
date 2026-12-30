@@ -1,5 +1,5 @@
 {
-  "measured_at": "2026-12-30T17:18:04+00:00",
+  "measured_at": "2026-12-30T21:13:20+00:00",
   "prompt_versions": {
     "read_signals": 2,
     "explain_case": 3
@@ -18,7 +18,7 @@
       "impossible_plans": 0,
       "proven_optimal": 10,
       "seconds_median": 0.0,
-      "seconds_max": 0.1
+      "seconds_max": 0.12
     },
     "medium": {
       "networks": 10,
@@ -32,8 +32,8 @@
       },
       "impossible_plans": 0,
       "proven_optimal": 10,
-      "seconds_median": 0.25,
-      "seconds_max": 0.35
+      "seconds_median": 0.37,
+      "seconds_max": 0.57
     },
     "large": {
       "networks": 10,
@@ -48,7 +48,7 @@
       "impossible_plans": 0,
       "proven_optimal": 10,
       "seconds_median": 0.0,
-      "seconds_max": 15.64
+      "seconds_max": 25.54
     }
   },
   "model_use": {

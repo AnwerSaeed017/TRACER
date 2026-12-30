@@ -43,6 +43,9 @@ class FakeIntake:
         self.calls.append((command, context))
         return Receipt(self._status, self.document_id)
 
+    async def interpret(self, *_: object) -> Receipt:
+        raise NotImplementedError
+
 
 def body(report: object = REPORT) -> bytes:
     return json.dumps(report).encode()

@@ -110,6 +110,10 @@ def net(network: Network, disruption: Disruption) -> tuple[Flow, ...]:
                 reservation.quantity,
             )
     for flow in network.promised:
+        if flow.source is SourceKind.OFFER:  # bought earlier: it comes unless the supplier fails
+            if flow.source_id in disruption.unavailable_suppliers:
+                continue
+            left[flow.source, flow.source_id, flow.product_id] = flow.quantity
         if (flow.order_id, flow.product_id) in need:
             take(flow.order_id, flow.product_id, flow.source, flow.source_id, flow.quantity)
     # What is reserved for an order outside this network must not be given away either.

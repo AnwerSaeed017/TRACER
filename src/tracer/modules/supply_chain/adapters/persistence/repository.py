@@ -82,6 +82,7 @@ class SqlAlchemyDisruptionCaseRepository:
         tenant_id: TenantId,
         statuses: Collection[CaseStatus],
         *,
+        text: str | None,
         before: DisruptionCase | None,
         limit: int,
     ) -> list[DisruptionCase]:
@@ -89,6 +90,10 @@ class SqlAlchemyDisruptionCaseRepository:
             DisruptionCaseRecord.tenant_id == tenant_id.value,
             DisruptionCaseRecord.status.in_([s.value for s in statuses]),
         )
+        if text:
+            statement = statement.where(
+                DisruptionCaseRecord.summary.icontains(text, autoescape=True)
+            )
         if before is not None:
             statement = statement.where(
                 tuple_(DisruptionCaseRecord.detected_at, DisruptionCaseRecord.id)

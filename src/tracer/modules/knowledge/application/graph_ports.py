@@ -68,6 +68,17 @@ class GraphNodeRepository(Protocol):
         """Nodes any source system calls by this key, as (source system, node) pairs."""
         ...
 
+    async def count_by_type(self, tenant_id: TenantId) -> dict[str, int]:
+        """How many entities there are of each type (duplicates that were merged not counted)."""
+        ...
+
+    async def nodes_called(
+        self, tenant_id: TenantId, keys: Collection[str], names: Collection[str]
+    ) -> list[tuple[str, str, GraphNodeId, str]]:
+        """Everything with one of these keys (in any system) or normalised names, as
+        (the key or name that matched, type, node, one of the node's keys)."""
+        ...
+
     async def nodes_for_alias(
         self, tenant_id: TenantId, normalized: str, *, after: GraphNodeId | None, limit: int
     ) -> list[GraphNodeId]:
@@ -120,11 +131,14 @@ class AssertionRepository(Protocol):
     async def current(
         self,
         tenant_id: TenantId,
-        relation_key: str,
+        relation_keys: Collection[str],
         sources: Collection[GraphNodeId],
         targets: Collection[GraphNodeId],
+        *,
+        lock: bool = True,
     ) -> list[Assertion]:
-        """The current, not retracted versions of one fact, locked until commit."""
+        """The current, not retracted assertions from these to these nodes. Locked until commit
+        for a caller that may close them."""
         ...
 
     async def replace(
@@ -140,7 +154,7 @@ class AssertionRepository(Protocol):
         ...
 
     async def add_evidence(
-        self, assertion: Assertion, evidence: Sequence[Evidence], *, at: datetime
+        self, evidence: Sequence[tuple[Assertion, Sequence[Evidence]]], *, at: datetime
     ) -> None: ...
 
     async def evidence_for(

@@ -52,23 +52,25 @@ class SqlAlchemyAssertionRepository:
     async def current(
         self,
         tenant_id: TenantId,
-        relation_key: str,
+        relation_keys: Collection[str],
         sources: Collection[GraphNodeId],
         targets: Collection[GraphNodeId],
+        *,
+        lock: bool = True,
     ) -> list[Assertion]:
-        rows = await self._session.scalars(
+        statement = (
             select(_EDGE)
             .where(
                 _EDGE.tenant_id == tenant_id.value,
-                _EDGE.relation_key == relation_key,
+                _EDGE.relation_key.in_(relation_keys),
                 _EDGE.source_node_id.in_([i.value for i in sources]),
                 _EDGE.target_node_id.in_([i.value for i in targets]),
                 _EDGE.recorded_to.is_(None),
                 _EDGE.status != AssertionStatus.RETRACTED.value,
             )
             .order_by(_EDGE.id)
-            .with_for_update()
         )
+        rows = await self._session.scalars(statement.with_for_update() if lock else statement)
         return [_to_domain(r) for r in rows]
 
     async def replace(
@@ -95,7 +97,7 @@ class SqlAlchemyAssertionRepository:
                 raise ConcurrencyConflictError("assertion", str(add[0][0].id), 0) from None
             raise
         source = GraphEdgeEvidenceRecord
-        for assertion, evidence in add:
+        for assertion, _ in add:
             if assertion.supersedes is not None:
                 await self._session.execute(
                     insert(source).from_select(
@@ -110,12 +112,12 @@ class SqlAlchemyAssertionRepository:
                         ).where(source.edge_id == assertion.supersedes.value),
                     )
                 )
-            await self.add_evidence(assertion, evidence, at=at)
+        await self.add_evidence(add, at=at)
 
     async def add_evidence(
-        self, assertion: Assertion, evidence: Sequence[Evidence], *, at: datetime
+        self, evidence: Sequence[tuple[Assertion, Sequence[Evidence]]], *, at: datetime
     ) -> None:
-        if not evidence:
+        if not any(sources for _, sources in evidence):
             return
         await self._session.execute(
             insert(GraphEdgeEvidenceRecord)
@@ -129,7 +131,8 @@ class SqlAlchemyAssertionRepository:
                         "excerpt": e.excerpt,
                         "recorded_at": at,
                     }
-                    for e in evidence
+                    for assertion, sources in evidence
+                    for e in sources
                 ]
             )
             .on_conflict_do_nothing()  # the same source saying it again adds nothing

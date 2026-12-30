@@ -136,6 +136,16 @@ class GraphExplorer:
             nodes = await uow.nodes.get_many(tenant_id, ids)
         return [nodes[i] for i in ids]
 
+    async def nodes(
+        self, tenant_id: TenantId, node_ids: Collection[GraphNodeId]
+    ) -> dict[GraphNodeId, GraphNode]:
+        async with self._unit_of_work() as uow:
+            return await uow.nodes.get_many(tenant_id, node_ids)
+
+    async def count_by_type(self, tenant_id: TenantId) -> dict[str, int]:
+        async with self._unit_of_work() as uow:
+            return await uow.nodes.count_by_type(tenant_id)
+
     async def evidence(
         self, tenant_id: TenantId, assertion_ids: Collection[AssertionId]
     ) -> dict[AssertionId, tuple[Evidence, ...]]:

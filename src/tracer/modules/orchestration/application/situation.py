@@ -513,6 +513,8 @@ class _Assembly:
         for node in self.graph.of_type("CUSTOMER_ORDER"):
             if node.properties.get("status") in _OVER or not needs[node.id]:
                 continue
+            if node.properties.get("delivered_at"):
+                continue
             due = node.properties.get("promised_date") or min(need_by[node.id], default=None)
             if due is None:
                 self.notes.gap(f"{_label(node)}: no promised date, so lateness is unknown")
@@ -689,6 +691,7 @@ class _Assembly:
         kept = [h for h in self.held if h not in broken]
         open_orders = {o.id: o.label for o in network.orders}
         promised = []
+        bought: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
         for hold in sorted(broken, key=lambda h: (h.order_id, h.source)):
             if hold.order_id in open_orders:
                 self.notes.assume(
@@ -696,21 +699,23 @@ class _Assembly:
                     "it is planned again"
                 )
             if hold.kind == SourceKind.OFFER and hold.source_id in self.labels:
-                self.notes.assume(
-                    f"an earlier plan ordered {hold.quantity.normalize():f} x "
-                    f"{network.products.get(hold.product_id, 'a product')} from "
-                    f"{self.labels[hold.source_id]}; that order stands until someone cancels it"
-                )
-            if hold.kind == SourceKind.SHIPMENT:
+                bought[hold.source_id, hold.product_id] += hold.quantity
+            if hold.kind != SourceKind.LOT:  # the ERP's reservations say who gets stock
                 promised.append(
                     Flow(
                         hold.order_id,
                         hold.product_id,
-                        SourceKind.SHIPMENT,
+                        SourceKind(hold.kind),
                         hold.source_id,
                         hold.quantity,
                     )
                 )
+        for (supplier, product), quantity in bought.items():
+            self.notes.assume(
+                f"earlier plans ordered {quantity.normalize():f} x "
+                f"{network.products.get(product, 'a product')} from {self.labels[supplier]}; "
+                "that order stands until someone cancels it"
+            )
         network = replace(network, promised=tuple(promised))
         taken: dict[SourceKey, Decimal] = defaultdict(Decimal)
         served: dict[tuple[str, str], Decimal] = defaultdict(Decimal)

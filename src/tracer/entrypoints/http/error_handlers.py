@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
 from tracer.entrypoints.http.problems import problem_response
+from tracer.modules.governance.application.single_sign_on import IdentityProviderError
 from tracer.modules.governance.domain.access import PermissionDeniedError
 from tracer.shared.errors import (
     AuthenticationError,
@@ -30,6 +31,7 @@ logger = logging.getLogger("tracer.http")
 
 _STATUS_BY_ERROR: tuple[tuple[type[DomainError], HTTPStatus], ...] = (
     (AuthenticationError, HTTPStatus.UNAUTHORIZED),
+    (IdentityProviderError, HTTPStatus.BAD_GATEWAY),
     (PermissionDeniedError, HTTPStatus.FORBIDDEN),
     (NotFoundError, HTTPStatus.NOT_FOUND),
     (InvalidValueError, HTTPStatus.UNPROCESSABLE_ENTITY),

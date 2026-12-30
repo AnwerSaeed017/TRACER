@@ -43,18 +43,31 @@ class SqlAlchemyOntologyRepository:
         self._session = session
 
     async def latest(self, key: str, tenant_id: TenantId | None) -> PublishedPackage | None:
+        latest = await self.latest_id(key, tenant_id)
+        return None if latest is None else await self.get(latest)
+
+    async def tenants_with(self, key: str) -> list[TenantId]:
+        record = OntologyPackageRecord
+        found = await self._session.scalars(
+            select(record.tenant_id)
+            .where(record.package_key == key, record.tenant_id.is_not(None))
+            .distinct()
+        )
+        return [TenantId(tenant) for tenant in found if tenant is not None]
+
+    async def latest_id(self, key: str, tenant_id: TenantId | None) -> OntologyPackageId | None:
         tenant_filter = (
             OntologyPackageRecord.tenant_id.is_(None)
             if tenant_id is None
             else OntologyPackageRecord.tenant_id == tenant_id.value
         )
-        record = await self._session.scalar(
-            select(OntologyPackageRecord)
+        found = await self._session.scalar(
+            select(OntologyPackageRecord.id)
             .where(OntologyPackageRecord.package_key == key, tenant_filter)
             .order_by(OntologyPackageRecord.version.desc())
             .limit(1)
         )
-        return None if record is None else await self._load(record)
+        return None if found is None else OntologyPackageId(found)
 
     async def get(self, package_id: OntologyPackageId) -> PublishedPackage | None:
         record = await self._session.get(OntologyPackageRecord, package_id.value)

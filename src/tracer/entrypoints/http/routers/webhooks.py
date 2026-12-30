@@ -32,6 +32,7 @@ from tracer.modules.ingestion.application.intake import (
 from tracer.modules.ingestion.domain.report import ExternalReferences
 from tracer.modules.ingestion.domain.source_document import Channel
 from tracer.platform.configuration.settings import WebhookSource
+from tracer.platform.database.tenancy import work_for
 from tracer.platform.messaging.envelope import MessageContext
 from tracer.platform.observability.context import request_id_var
 from tracer.shared.errors import AuthenticationError
@@ -83,6 +84,7 @@ async def _authenticate(
         now=container.clock.now(),
         tolerance=timedelta(seconds=settings.webhook_tolerance_seconds),
     )
+    work_for(configured.tenant_id)
     return _Authenticated(configured, verified, body)
 
 

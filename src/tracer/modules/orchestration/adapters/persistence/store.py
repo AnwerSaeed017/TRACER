@@ -19,7 +19,7 @@ from tracer.modules.orchestration.application.runner import (
     StepRecord,
 )
 from tracer.modules.orchestration.application.situation import Finding
-from tracer.modules.orchestration.application.views import finding_from
+from tracer.modules.orchestration.application.views import Headline, finding_from, headline_of
 from tracer.shared.clock import Clock
 from tracer.shared.identifiers import DisruptionCaseId, TenantId
 
@@ -184,25 +184,32 @@ class SqlAlchemyAnalysisStore:
         self._clock = clock
 
     async def read(self, tenant_id: TenantId, case_id: DisruptionCaseId) -> dict[str, Any]:
-        found = await self.read_many(tenant_id, [case_id])
-        return found.get(case_id, {})
+        async with self._sessions() as session:
+            sections = await session.scalar(
+                select(CaseAnalysisRecord.sections).where(
+                    CaseAnalysisRecord.tenant_id == tenant_id.value,
+                    CaseAnalysisRecord.case_id == case_id.value,
+                )
+            )
+        return dict(sections or {})
 
-    async def read_many(
+    async def headlines(
         self, tenant_id: TenantId, case_ids: Collection[DisruptionCaseId]
-    ) -> dict[DisruptionCaseId, dict[str, Any]]:
+    ) -> dict[DisruptionCaseId, Headline]:
+        """What a list shows of each case."""
         async with self._sessions() as session:
             rows = await session.execute(
-                select(CaseAnalysisRecord.case_id, CaseAnalysisRecord.sections).where(
+                select(CaseAnalysisRecord.case_id, CaseAnalysisRecord.brief).where(
                     CaseAnalysisRecord.tenant_id == tenant_id.value,
                     CaseAnalysisRecord.case_id.in_([c.value for c in case_ids]),
                 )
             )
-            return {DisruptionCaseId(case): dict(sections) for case, sections in rows}
+            return {DisruptionCaseId(case): headline_of(brief) for case, brief in rows}
 
     async def of_other_cases(
         self, tenant_id: TenantId, *, excluding: DisruptionCaseId, now: datetime, since: datetime
     ) -> list[Finding]:
-        finding = CaseAnalysisRecord.sections["finding"]
+        finding = CaseAnalysisRecord.brief["finding"]
         until = finding["until"].astext.cast(DateTime(timezone=True))
         async with self._sessions() as session:
             rows = await session.scalars(
@@ -212,7 +219,7 @@ class SqlAlchemyAnalysisStore:
                     or_(CaseAnalysisRecord.updated_at > since, until > now),
                 )
             )
-            return [finding_from(f) for f in rows if f is not None]
+            return [finding_from(f) for f in rows if f]
 
     async def save(
         self, tenant_id: TenantId, case_id: DisruptionCaseId, sections: Mapping[str, Any]

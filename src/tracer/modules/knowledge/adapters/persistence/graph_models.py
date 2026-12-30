@@ -83,6 +83,7 @@ class GraphNodeIdentifierRecord(Base):
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id", "node_id"], ["graph_nodes.tenant_id", "graph_nodes.id"]),
         Index("ix_graph_node_identifiers_node", "node_id"),
+        Index("ix_graph_node_identifiers_key", "tenant_id", "external_key"),  # in any system
     )
 
 

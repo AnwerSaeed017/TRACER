@@ -17,7 +17,7 @@ from tracer.shared.quantity import Quantity
 MAX_DESCRIPTION_LENGTH: Final = 500
 MAX_RATIONALE_LENGTH: Final = 4000
 MAX_REASON_LENGTH: Final = 1000
-MAX_ACTIONS: Final = 50
+MAX_ACTIONS: Final = 1000  # a closed port at a large company needs a few hundred
 # Version of the canonical form below. Changing how anything is serialised (decimals, enums,
 # new fields) means a new version, so stored approvals stay checkable against the form they
 # were made with. Part of the hashed payload.

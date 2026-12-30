@@ -18,6 +18,7 @@ from tracer.modules.ingestion.adapters.persistence.models import (
     SourceDocumentRecord,
 )
 from tracer.modules.ingestion.application.intake import DisruptionReportCommand, ReceiptStatus
+from tracer.platform.database.tenancy import work_for
 from tracer.platform.messaging.envelope import MessageContext
 from tracer.platform.messaging.models import OutboxEventRecord
 from tracer.shared.clock import FrozenClock
@@ -82,6 +83,7 @@ async def outbox_payloads(sessions: async_sessionmaker[AsyncSession]) -> list[di
 
 
 def command(event_id: str, tenant: TenantId) -> DisruptionReportCommand:
+    work_for(tenant.value)
     return report_command(event_id, tenant, content=REPORT)
 
 

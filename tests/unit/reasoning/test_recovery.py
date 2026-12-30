@@ -1,12 +1,13 @@
 """The CP-SAT planner: known answers, limits, and random networks against the checker."""
 
 from decimal import Decimal
+from random import Random
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from tests.networks import PUMP, lot, network, offer, order, shipment, usd
+from tests.networks import PUMP, day, lot, network, offer, order, shipment, usd
 from tracer.modules.reasoning.adapters.cp_sat_planner import CpSatPlanner
 from tracer.modules.reasoning.domain.network import Disruption, Reservation, SourceKind
 from tracer.modules.reasoning.domain.recovery import (
@@ -16,8 +17,10 @@ from tracer.modules.reasoning.domain.recovery import (
     Scenario,
     Strategy,
     check,
+    decide_by,
     do_nothing,
     find_options,
+    made_later,
 )
 from tracer.shared.errors import InvalidValueError
 
@@ -193,3 +196,80 @@ def test_the_plan_is_the_cheapest_of_every_possible_plan() -> None:
     assert find_options(PLANNER, world, late, DEFAULT_SCENARIOS, NO_LIMITS)[0].expected_total == (
         cheapest
     )
+
+
+def test_a_disruption_that_touches_hundreds_of_orders_still_gets_the_best_plan() -> None:
+    """The size of a closed port at a large company. Without the solver's stronger relaxation this
+    ends at the time limit with a plan that costs more; see the planner."""
+    chance = Random(7)  # noqa: S311  # the same network every time
+    products = [f"P{n}" for n in range(30)]
+    world = network(
+        lots=tuple(lot(f"L{p}", chance.randint(1, 80), product=p) for p in products),
+        shipments=tuple(
+            shipment(
+                f"S{n}", chance.randint(40, 200), arrives=chance.randint(1, 25),
+                product=products[n % 30], expedite_cost=usd(chance.randint(200, 3000)),
+                expedite_days_saved=chance.randint(2, 6),
+            )
+            for n in range(120)
+        ),
+        orders=tuple(
+            order(f"O{n}", {chance.choice(products): chance.randint(5, 40)},
+                  due=chance.randint(3, 40), penalty=chance.randint(20, 500))
+            for n in range(300)
+        ),
+    )  # fmt: skip
+    disruption = Disruption({f"S{n}": 7 for n in range(0, 120, 4)})
+    options = find_options(PLANNER, world, disruption, DEFAULT_SCENARIOS, NO_LIMITS)
+    assert options[0].expected_total < by_strategy(options)[Strategy.DO_NOTHING].expected_total
+    assert all(o.proven_optimal for o in options)
+
+
+def test_orders_that_are_fine_keep_what_they_have() -> None:
+    """Moving goods between sources an order uses anyway is a change too: someone has to do it."""
+    world = network(
+        lots=(lot("L", 50), lot("V", 60, product="valve")),
+        shipments=(
+            shipment("S", 100, arrives=1),
+            shipment("W", 90, arrives=1, product="valve"),
+            shipment("late", 50, arrives=2),
+        ),
+        orders=(
+            order("a", {PUMP: 40, "valve": 50}, due=5, penalty=900),
+            order("b", {PUMP: 60, "valve": 70}, due=6, penalty=900),
+            order("c", 100, due=8, penalty=500),
+        ),
+        offers=(offer("supplier", 50, days=3, minimum=10),),
+    )
+    disruption = Disruption({"late": 20})
+    usual = {f for f in do_nothing(world, disruption, SURE).flows if f.order_id != "c"}
+    best = find_options(PLANNER, world, disruption, SURE, NO_LIMITS)[0]
+    assert best.strategy is Strategy.BALANCED
+    assert {f for f in best.flows if f.order_id != "c"} == usual
+
+
+def test_a_plan_says_until_when_it_can_be_decided_and_who_pays_for_it() -> None:
+    world = network(
+        lots=(lot("far", 10, site="south"),),
+        shipments=(shipment("S", 20, arrives=1),),
+        orders=(order("A", 10, due=4, penalty=900), order("B", 10, due=6, penalty=900)),
+        offers=(offer("supplier", 50, days=5),),
+    )
+    disruption = Disruption({"S": 20})
+    nothing = do_nothing(world, disruption, SURE)
+    assert decide_by(world, disruption, nothing) is None  # nothing waits for a decision
+    best = find_options(PLANNER, world, disruption, SURE, NO_LIMITS)[0]
+    assert {(f.order_id, f.source_id) for f in best.flows} == {("A", "far"), ("B", "supplier")}
+    # The transfer takes a day and is due on day 4; the purchase takes 5 and is due on day 6.
+    assert decide_by(world, disruption, best) == day(1)
+    assert made_later(best, nothing) == ()
+
+    # B's goods are cheap to delay: the plan gives them to A, and says so.
+    world = network(
+        shipments=(shipment("S", 10, arrives=1), shipment("T", 10, arrives=2)),
+        orders=(order("A", 10, due=5, penalty=900), order("B", 10, due=3, penalty=1)),
+    )
+    disruption = Disruption({"T": 9})
+    best = find_options(PLANNER, world, disruption, SURE, NO_LIMITS)[0]
+    late = made_later(best, do_nothing(world, disruption, SURE))
+    assert [o.order_id for o in late] == ["B"]

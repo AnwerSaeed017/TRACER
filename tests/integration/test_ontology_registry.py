@@ -236,3 +236,25 @@ async def test_the_database_refuses_a_second_copy_of_the_same_version(
         await racing
     assert (await registry.resolve_for_tenant(tenant)).entity_type("acme.COLD_ROOM")
     assert await row_counts(sessions) == (2, len(CORE_ONTOLOGY.entity_types) + 1)  # no partial copy
+
+
+async def test_an_upgrade_moves_every_tenant_to_the_new_core_and_keeps_its_own_words(
+    registry: OntologyRegistry,
+) -> None:
+    older = replace(
+        CORE_ONTOLOGY,
+        entity_types=tuple(
+            replace(t, attributes=tuple(a for a in t.attributes if a.name != "delivered_at"))
+            for t in CORE_ONTOLOGY.entity_types
+        ),
+    )
+    core = (await registry.publish(older, published_by="tests")).package.id
+    tenant = TenantId.new()
+    own = tenant_content(tenant, depends_on=(core,), entity_types=(COLD_ROOM,))
+    await registry.publish(own, published_by="tests")
+
+    assert await registry.upgrade(published_by="tests") == 1
+    ontology = await registry.resolve_for_tenant(tenant)
+    assert "delivered_at" in ontology.entity_type("CUSTOMER_ORDER").attributes
+    assert ontology.entity_type("acme.COLD_ROOM")
+    assert await registry.upgrade(published_by="tests") == 0  # every deployment runs it again

@@ -28,6 +28,7 @@ from tracer.modules.supply_chain.adapters.persistence.unit_of_work import (
 )
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
 from tracer.modules.supply_chain.domain.values import DisruptionKind
+from tracer.platform.database.tenancy import tenant_scope
 from tracer.platform.messaging.dispatcher import EventHandler, OutboxDispatcher, Outcome
 from tracer.platform.messaging.envelope import EventEnvelope, MessageContext
 from tracer.platform.messaging.models import OutboxEventRecord, OutboxStatus
@@ -100,9 +101,10 @@ async def cases(sessions: async_sessionmaker[AsyncSession]) -> list[DisruptionCa
 
 
 async def receive(container: Container, event_id: str, tenant: TenantId, **kw: Any) -> UUID:
-    receipt = await container.disruption_intake.receive(
-        report_command(event_id, tenant, **kw), MessageContext()
-    )
+    with tenant_scope(tenant.value):
+        receipt = await container.disruption_intake.receive(
+            report_command(event_id, tenant, **kw), MessageContext()
+        )
     return receipt.document_id.value
 
 
@@ -210,7 +212,8 @@ async def test_a_crash_after_the_consumer_commits_loses_nothing_and_duplicates_n
     # 1-3. Worker A claims the event and the consumer commits a new case ...
     [claimed] = await worker_a.claim_batch()
     consumer = report_consumer(container)
-    await consumer.handle(claimed.envelope)
+    with tenant_scope(claimed.envelope.tenant_id):
+        await consumer.handle(claimed.envelope)
     assert len(await cases(sessions)) == 1
     # 4. ... then worker A dies before acknowledging. The event is still "processing".
     [stuck] = await outbox_of_type(sessions, REPORT_RECEIVED)

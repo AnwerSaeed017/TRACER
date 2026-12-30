@@ -1,11 +1,12 @@
 from dataclasses import asdict
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tracer.modules.memory.adapters.persistence.models import EpisodeRecord
-from tracer.modules.memory.domain.episode import Episode
+from tracer.modules.memory.domain.episode import Episode, Promise
 from tracer.shared.identifiers import DisruptionCaseId, TenantId
 
 
@@ -19,6 +20,9 @@ class SqlAlchemyEpisodeStore:
             "tenant_id": episode.tenant_id.value,
             "entity_ids": sorted(episode.entity_ids),
             "actions": sorted(episode.actions),
+            "promises": [
+                [p.order_id, p.label, p.expected_at.isoformat()] for p in episode.promises
+            ],
         }
         async with self._sessions.begin() as session:
             await session.execute(
@@ -55,6 +59,10 @@ class SqlAlchemyEpisodeStore:
                     currency=r.currency,
                     summary=r.summary,
                     happened_at=r.happened_at,
+                    promises=tuple(
+                        Promise(order, label, datetime.fromisoformat(at))
+                        for order, label, at in r.promises
+                    ),
                 )
                 for r in rows
             ]

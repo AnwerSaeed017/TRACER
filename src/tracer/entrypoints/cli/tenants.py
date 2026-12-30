@@ -66,35 +66,35 @@ async def import_file(settings: Settings, tenant: str, path: Path) -> int:
         await container.aclose()
 
 
-async def load_demo(settings: Settings) -> int:
+async def load_demo(settings: Settings, tenant: TenantId = DEMO_TENANT) -> int:
     """The demo company, twice is harmless: what is already there is left or updated."""
     container = build_container(settings)
     try:
         try:
-            await container.access.tenant(DEMO_TENANT)
+            await container.access.tenant(tenant)
         except NotFoundError:
-            await container.access.create_tenant("Northwind Industrial (demo)", DEMO_TENANT)
+            await container.access.create_tenant("Northwind Industrial (demo)", tenant)
         await container.ontology_registry.adopt_core(
-            DEMO_TENANT, namespace=DEMO_NAMESPACE, published_by=getpass.getuser()
+            tenant, namespace=DEMO_NAMESPACE, published_by=getpass.getuser()
         )
-        report = await _load_demo_rows(container)
+        report = await _load_demo_rows(container, tenant)
     finally:
         await container.aclose()
-    _say(f"demo tenant {DEMO_TENANT}")
+    _say(f"demo tenant {tenant}")
     return _show(report)
 
 
-async def _load_demo_rows(container: Container) -> ImportReport:
+async def _load_demo_rows(container: Container, tenant: TenantId) -> ImportReport:
     entities, relations = rows(container.clock.now())
     description = json.dumps({"demo": len(entities), "at": container.clock.now().isoformat()})
     evidence = await container.archive.store(
-        DEMO_TENANT,
+        tenant,
         source_name=SOURCE_SYSTEM,
         media_type="application/json",
         content=description.encode(),
     )
     return await container.master_data.run(
-        DEMO_TENANT,
+        tenant,
         source_system=SOURCE_SYSTEM,
         entities=entities,
         relations=relations,

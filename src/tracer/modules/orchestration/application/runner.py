@@ -4,12 +4,13 @@ A run is *woken*, never commanded: a wake-up only says "look again". Wake-ups ar
 one that arrives while the case is being worked on is not lost, and ten of them cost one look.
 
     wakes > handled, due, not leased   -> claim (SKIP LOCKED, fencing token, lease)
-    every step renews the lease        -> a worker that lost it stops before doing anything more
+    the lease is renewed while working -> a worker that lost it stops before its next step
     waiting or done                    -> handled = the wakes seen when the work started
     an error                           -> again later, with backoff; after MAX_ATTEMPTS: failed,
                                           shown to people, who can wake it again
 """
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from typing import Any, Final, Protocol
 from uuid import UUID
 
 from tracer.modules.orchestration.application.case_workflow import Step
+from tracer.platform.database.tenancy import tenant_scope
 from tracer.platform.model_gateway.gateway import model_subject
 from tracer.shared.clock import Clock
 from tracer.shared.errors import DomainError
@@ -134,10 +136,18 @@ class WorkflowRunner:
                 )
             return result
 
+        async def keep() -> None:  # a slow ERP or a long plan must not look like a dead worker
+            while True:
+                await asyncio.sleep(LEASE.total_seconds() / 3)
+                if not await self._store.renew(run, LEASE):
+                    return
+
+        keeping = asyncio.create_task(keep())
         # Every model call made below is logged under this case.
         subject = model_subject.set((run.tenant_id.value, run.case_id.value))
         try:
-            waiting = await self._flow.advance(run.tenant_id, run.case_id, observe)
+            with tenant_scope(run.tenant_id.value):
+                waiting = await self._flow.advance(run.tenant_id, run.case_id, observe)
         except LeaseLostError:
             logger.warning("workflow lease lost", extra={"case_id": str(run.case_id)})
         except Exception as error:  # one case must not stop the worker
@@ -145,6 +155,7 @@ class WorkflowRunner:
         else:
             await self._store.settle(run, RunStatus.WAITING if waiting else RunStatus.DONE)
         finally:
+            keeping.cancel()
             model_subject.reset(subject)
         return True
 

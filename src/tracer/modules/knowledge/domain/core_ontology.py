@@ -116,6 +116,7 @@ _TYPES: Final = (
             _a("status", AttributeType.ENUM, values=("open", "allocated", "shipped", "cancelled")),
             _a("promised_date", AttributeType.DATETIME),
             _a("late_penalty_per_day", AttributeType.MONEY, minimum=_ZERO),
+            _a("delivered_at", AttributeType.DATETIME),  # what a plan's promise is compared with
         ),
     ),
     EntityTypeDefinition(

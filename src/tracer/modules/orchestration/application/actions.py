@@ -2,7 +2,8 @@
 
 An option says where each order's goods come from. Actions are only the *differences* to what
 these systems already have: stock already reserved for an order is not reserved again, stock
-taken from another order is released first.
+taken from another order is released first, and an order that keeps what it would get anyway is
+left alone unless the plan takes goods from the same lot.
 """
 
 from collections import defaultdict
@@ -38,6 +39,7 @@ OPERATIONS: Final[Mapping[str, Operation]] = {
     "reserve_stock": Operation(ActionKind.REALLOCATE_INVENTORY, TargetSystem.WMS, True),
     "transfer_stock": Operation(ActionKind.REALLOCATE_INVENTORY, TargetSystem.WMS, True),
     "allocate_inbound": Operation(ActionKind.REALLOCATE_INVENTORY, TargetSystem.ERP, True),
+    "release_inbound": Operation(ActionKind.REALLOCATE_INVENTORY, TargetSystem.ERP, True),
     "expedite_shipment": Operation(ActionKind.EXPEDITE_SHIPMENT, TargetSystem.ERP, False),
     "create_purchase_order": Operation(ActionKind.SWITCH_SUPPLIER, TargetSystem.ERP, False),
     "notify_customer": Operation(ActionKind.NOTIFY_CUSTOMER, TargetSystem.ERP, False),
@@ -72,15 +74,20 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
             if r.order_id in orders:
                 reserved[r.lot_id, r.order_id] += r.quantity
         wanted: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
-        bought: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
+        bought: dict[tuple[str, str, str | None], Decimal] = defaultdict(Decimal)
         default = {(f.order_id, f.product_id, f.source_id): f.quantity
                    for f in net(network, situation.disruption)}  # fmt: skip
         inbound = []
+        contested = {
+            f.source_id for f in option.flows
+            if f.quantity > default.get((f.order_id, f.product_id, f.source_id), ZERO)
+        }  # fmt: skip
         for flow in option.flows:
             if flow.source is SourceKind.LOT:
                 wanted[flow.source_id, flow.order_id] += flow.quantity
             elif flow.source is SourceKind.OFFER:
-                bought[flow.source_id, flow.product_id] += flow.quantity
+                site = orders[flow.order_id].site_id
+                bought[flow.source_id, flow.product_id, site] += flow.quantity
             elif default.get((flow.order_id, flow.product_id, flow.source_id)) != flow.quantity:
                 inbound.append(flow)
 
@@ -91,10 +98,32 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
                     "release_stock", f"Release {{q}} in {labels[lot_id]} from {order.label}",
                     lots[lot_id].product_id, less, lot=keys[lot_id], order=keys[order_id],
                 )  # fmt: skip
-        for (lot_id, order_id), total in sorted(wanted.items()):
-            if (more := total - reserved[lot_id, order_id]) <= ZERO:
+        # What an earlier plan arranged and the import may not show yet, unless it is still used.
+        now_from = {(f.order_id, f.product_id, f.source_id): f.quantity for f in option.flows}
+        for hold in sorted(situation.broken, key=lambda h: (h.order_id, h.source)):
+            use = (hold.order_id, hold.product_id, hold.source_id)
+            less = hold.quantity - now_from.get(use, ZERO)
+            if less <= ZERO or hold.order_id not in orders or hold.source_id not in keys:
                 continue
+            order, held_in = orders[hold.order_id], labels[hold.source_id]
+            if hold.kind == SourceKind.SHIPMENT:
+                goods(
+                    "release_inbound", f"Release {{q}} arriving with {held_in} from {order.label}",
+                    hold.product_id, less,
+                    shipment=keys[hold.source_id], order=keys[hold.order_id],
+                )  # fmt: skip
+            elif hold.kind == SourceKind.LOT and (hold.source_id, hold.order_id) not in reserved:
+                goods(
+                    "release_stock", f"Release {{q}} in {held_in} from {order.label}",
+                    hold.product_id, less, lot=keys[hold.source_id], order=keys[hold.order_id],
+                )  # fmt: skip
+        for (lot_id, order_id), total in sorted(wanted.items()):
             lot, order = lots[lot_id], orders[order_id]
+            as_usual = default.get((order_id, lot.product_id, lot_id)) == total
+            if (more := total - reserved[lot_id, order_id]) <= ZERO or (
+                as_usual and lot_id not in contested
+            ):
+                continue
             if order.site_id is None or order.site_id == lot.site_id:
                 goods(
                     "reserve_stock", f"Reserve {{q}} in {lot.label} for {order.label}",
@@ -116,10 +145,12 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
                 flow.product_id, flow.quantity,
                 shipment=keys[flow.source_id], order=keys[flow.order_id],
             )  # fmt: skip
-        for (supplier, product), total in sorted(bought.items()):
+        for (supplier, product, to), total in sorted(bought.items(), key=str):
+            where = {"to_site": keys[to]} if to else {}
             goods(
-                "create_purchase_order", f"Buy {{q}} from {labels[supplier]}",
-                product, total, supplier=keys[supplier],
+                "create_purchase_order",
+                f"Buy {{q}} from {labels[supplier]}" + (f" for {sites[to].label}" if to else ""),
+                product, total, supplier=keys[supplier], **where,
             )  # fmt: skip
         found += [
             PlannedAction(

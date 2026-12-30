@@ -9,7 +9,7 @@ from uuid import UUID
 
 from tracer.modules.ingestion.domain.source_document import SourceDocument, SourceDocumentId
 from tracer.shared.aggregate import DomainEvent
-from tracer.shared.identifiers import TenantId
+from tracer.shared.identifiers import TenantId, UserId
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,12 +19,22 @@ class InboxClaim:
 
 
 class SourceDocumentStore(Protocol):
-    async def add(self, document: SourceDocument) -> None: ...
+    async def add(self, document: SourceDocument, *, unread: bool = False) -> None: ...
 
     async def get_many(
         self, tenant_id: TenantId, document_ids: Collection[SourceDocumentId]
     ) -> list[SourceDocument]:
         """These documents of this tenant, oldest first. Unknown ids are absent."""
+        ...
+
+    async def unread(self, tenant_id: TenantId, limit: int) -> list[SourceDocument]:
+        """What a person still has to read, newest first."""
+        ...
+
+    async def mark_read(
+        self, tenant_id: TenantId, document_id: SourceDocumentId, by: UserId
+    ) -> bool:
+        """False if nobody had to read it (any more)."""
         ...
 
     async def find_same_content(

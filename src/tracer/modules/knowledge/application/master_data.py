@@ -12,19 +12,23 @@ what was believed before. A wrong row is reported and skipped: 1 bad row never b
 When each system was last imported is remembered: whoever plans has to know how old the data is.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import batched
 from typing import Any, Final, Protocol
 
 from tracer.modules.knowledge.application.assertion_ledger import (
+    BATCH_SIZE,
     AssertionLedger,
     Outcome,
     Statement,
 )
 from tracer.modules.knowledge.application.entity_registry import EntityRegistry
 from tracer.modules.knowledge.domain.assertions import AssertionStatus, Evidence
-from tracer.modules.knowledge.domain.identity import Alias, ExternalIdentifier, GraphNodeId
+from tracer.modules.knowledge.domain.identity import Alias, ExternalIdentifier
+from tracer.modules.knowledge.domain.nodes import GraphNode
 from tracer.shared.clock import Clock
 from tracer.shared.errors import DomainError, InvalidValueError
 from tracer.shared.identifiers import EvidenceId, TenantId
@@ -93,87 +97,106 @@ class MasterDataImport:
         evidence: EvidenceId,
     ) -> ImportReport:
         report, started = ImportReport(), self._clock.now()
-        nodes: dict[tuple[str, str], GraphNodeId] = {}
+        nodes = await self._known(
+            tenant_id,
+            source_system,
+            {(e.type_key, e.key) for e in entities}
+            | {end for r in relations for end in (r.source, r.target)},
+        )
         for row in entities:
+            end = (row.type_key, row.key)
             try:
-                nodes[row.type_key, row.key] = await self._entity(
-                    tenant_id, source_system, row, report
+                nodes[end] = await self._entity(
+                    tenant_id, source_system, row, nodes.get(end), report
                 )
             except DomainError as error:
                 report.reject(f"{row.type_key} {row.key}", error)
+
+        stated: list[RelationRow] = []
+        statements: list[Statement] = []
         for relation in relations:
-            try:
-                await self._relation(tenant_id, source_system, relation, nodes, evidence, report)
-            except DomainError as error:
-                where = f"{relation.type_key} {relation.source[1]} -> {relation.target[1]}"
-                report.reject(where, error)
+            missing = [e for e in (relation.source, relation.target) if e not in nodes]
+            if missing:
+                unknown = InvalidValueError(f"{missing[0][0]} {missing[0][1]} is not known")
+                report.reject(_where(relation), unknown)
+                continue
+            stated.append(relation)
+            statements.append(
+                Statement(
+                    relation_key=relation.type_key,
+                    source_id=nodes[relation.source].id,
+                    target_id=nodes[relation.target].id,
+                    properties=relation.attributes,
+                    evidence=[Evidence(evidence)],
+                )
+            )
+        results = await self._ledger.assert_facts(tenant_id, statements)
+        for relation, result in zip(stated, results, strict=True):
+            if isinstance(result, DomainError):
+                report.reject(_where(relation), result)
+            elif relation.removed:
+                await self._ledger.restate(
+                    tenant_id,
+                    result.assertion.id,
+                    AssertionStatus.RETRACTED,
+                    reason=f"no longer in {source_system}",
+                    evidence=[Evidence(evidence)],
+                )
+                report.updated += 1
+            elif result.outcome is Outcome.RECORDED:
+                report.created += 1
+            elif result.outcome is Outcome.CORROBORATED:
+                report.unchanged += 1
+            else:
+                report.updated += 1
         await self._log.completed(tenant_id, source_system, started)
         return report
 
-    async def _entity(
-        self, tenant_id: TenantId, system: str, row: EntityRow, report: ImportReport
-    ) -> GraphNodeId:
-        result = await self._registry.register(
-            tenant_id,
-            type_key=row.type_key,
-            display_name=row.name,
-            properties=row.attributes,
-            identifiers=[ExternalIdentifier(system, row.key)],
-            aliases=[Alias(name) for name in dict.fromkeys([row.name, *row.aliases])],
-        )
-        node = result.node
-        if result.created:
-            report.created += 1
-        elif dict(node.properties) != dict(row.attributes) or node.display_name != row.name:
-            await self._registry.change_properties(
-                tenant_id, node.id, row.attributes, display_name=row.name
-            )
-            report.updated += 1
-        else:
-            report.unchanged += 1
-        return node.id
+    async def _known(
+        self, tenant_id: TenantId, system: str, wanted: Collection[tuple[str, str]]
+    ) -> dict[tuple[str, str], GraphNode]:
+        """What earlier imports of this system brought."""
+        keys: dict[str, list[ExternalIdentifier]] = {}
+        for type_key, key in wanted:
+            with suppress(DomainError):  # a malformed key is reported with its row
+                keys.setdefault(type_key, []).append(ExternalIdentifier(system, key))
+        found: dict[tuple[str, str], GraphNode] = {}
+        for type_key, identifiers in keys.items():
+            for some in batched(identifiers, BATCH_SIZE):
+                nodes = await self._registry.find_by_identifiers(tenant_id, type_key, some)
+                found |= {(type_key, i.external_key): node for i, node in nodes.items()}
+        return found
 
-    async def _relation(
+    async def _entity(
         self,
         tenant_id: TenantId,
         system: str,
-        row: RelationRow,
-        nodes: dict[tuple[str, str], GraphNodeId],
-        evidence: EvidenceId,
+        row: EntityRow,
+        node: GraphNode | None,
         report: ImportReport,
-    ) -> None:
-        ends = []
-        for end in (row.source, row.target):
-            if end not in nodes:  # an earlier import may have brought it
-                found = await self._registry.find_by_identifier(
-                    tenant_id, end[0], ExternalIdentifier(system, end[1])
-                )
-                if found is None:
-                    raise InvalidValueError(f"{end[0]} {end[1]} is not known")
-                nodes[end] = found.id
-            ends.append(nodes[end])
-        result = await self._ledger.assert_fact(
-            tenant_id,
-            Statement(
-                relation_key=row.type_key,
-                source_id=ends[0],
-                target_id=ends[1],
-                properties=row.attributes,
-                evidence=[Evidence(evidence)],
-            ),
-        )
-        if row.removed:
-            await self._ledger.restate(
+    ) -> GraphNode:
+        if node is None:
+            result = await self._registry.register(
                 tenant_id,
-                result.assertion.id,
-                AssertionStatus.RETRACTED,
-                reason=f"no longer in {system}",
-                evidence=[Evidence(evidence)],
+                type_key=row.type_key,
+                display_name=row.name,
+                properties=row.attributes,
+                identifiers=[ExternalIdentifier(system, row.key)],
+                aliases=[Alias(name) for name in dict.fromkeys([row.name, *row.aliases])],
             )
-            report.updated += 1
-        elif result.outcome is Outcome.RECORDED:
-            report.created += 1
-        elif result.outcome is Outcome.CORROBORATED:
+            node = result.node
+            if result.created:
+                report.created += 1
+                return node
+        if dict(node.properties) == dict(row.attributes) and node.display_name == row.name:
             report.unchanged += 1
-        else:
-            report.updated += 1
+            return node
+        changed = await self._registry.change_properties(
+            tenant_id, node.id, row.attributes, display_name=row.name
+        )
+        report.updated += 1
+        return changed
+
+
+def _where(relation: RelationRow) -> str:
+    return f"{relation.type_key} {relation.source[1]} -> {relation.target[1]}"

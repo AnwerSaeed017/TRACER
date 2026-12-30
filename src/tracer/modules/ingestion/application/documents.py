@@ -46,6 +46,12 @@ class DocumentReader:
             documents = await uow.documents.get_many(tenant_id, document_ids)
         return [self._as_text(d) for d in documents]
 
+    async def unread(self, tenant_id: TenantId, limit: int) -> list[DocumentText]:
+        """Emails in which nothing was recognised and that nobody has read yet, newest first."""
+        async with self._unit_of_work(MessageContext()) as uow:
+            documents = await uow.documents.unread(tenant_id, limit)
+        return [self._as_text(d) for d in documents]
+
     def _as_text(self, document: SourceDocument) -> DocumentText:
         if document.media_type == EMAIL_MEDIA_TYPE:
             email = self._parser.parse(document.content)

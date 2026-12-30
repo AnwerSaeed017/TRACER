@@ -10,6 +10,8 @@ Publishing:
 
 Resolving for a tenant: the tenant's latest package version plus exactly what it pins.
 Old versions stay resolvable forever, so facts validated under them remain explainable.
+Which version is the latest is asked every time; what a version says is loaded once, because it
+never changes (an import checks two rows per fact against it, and loading one takes 10 ms).
 """
 
 from collections.abc import Callable
@@ -43,6 +45,7 @@ class OntologyRegistry:
     def __init__(self, unit_of_work: Callable[[], OntologyUnitOfWork], clock: Clock) -> None:
         self._unit_of_work = unit_of_work
         self._clock = clock
+        self._resolved: dict[OntologyPackageId, ResolvedOntology] = {}
 
     async def publish(self, content: PackageContent, *, published_by: str) -> PublishResult:
         async with self._unit_of_work() as uow:
@@ -81,16 +84,28 @@ class OntologyRegistry:
                 package = await uow.ontology.get(pinned)
                 if package is not None and package.content.key != CORE_PACKAGE_KEY:
                     kept.append(pinned)
-        content = PackageContent(
-            key=TENANT_PACKAGE_KEY,
-            scope=PackageScope.TENANT,
-            namespace=namespace,
-            tenant_id=tenant_id,
-            depends_on=(core.package.id,),
-        )
         if own is not None:
             content = replace(own.content, depends_on=(core.package.id, *kept))
+        else:
+            content = PackageContent(
+                key=TENANT_PACKAGE_KEY,
+                scope=PackageScope.TENANT,
+                namespace=namespace,
+                tenant_id=tenant_id,
+                depends_on=(core.package.id,),
+            )
         return await self.publish(content, published_by=published_by)
+
+    async def upgrade(self, *, published_by: str) -> int:
+        """Move every tenant to the current core. A new core may only add to the old one, so
+        what they described stays valid. Returns how many moved."""
+        async with self._unit_of_work() as uow:
+            tenants = await uow.ontology.tenants_with(TENANT_PACKAGE_KEY)
+        moved = 0
+        for tenant in tenants:
+            result = await self.adopt_core(tenant, namespace="", published_by=published_by)
+            moved += result.created
+        return moved
 
     async def resolve(self, package_id: OntologyPackageId) -> ResolvedOntology:
         async with self._unit_of_work() as uow:
@@ -101,10 +116,12 @@ class OntologyRegistry:
 
     async def resolve_for_tenant(self, tenant_id: TenantId) -> ResolvedOntology:
         async with self._unit_of_work() as uow:
-            package = await uow.ontology.latest(TENANT_PACKAGE_KEY, tenant_id)
-            if package is None:
-                raise NotFoundError(f"tenant {tenant_id} has no ontology yet")
-            return ResolvedOntology(await self._chain(uow, package))
+            latest = await uow.ontology.latest_id(TENANT_PACKAGE_KEY, tenant_id)
+        if latest is None:
+            raise NotFoundError(f"tenant {tenant_id} has no ontology yet")
+        if latest not in self._resolved:
+            self._resolved[latest] = await self.resolve(latest)
+        return self._resolved[latest]
 
     async def _chain(
         self, uow: OntologyUnitOfWork, package: PublishedPackage

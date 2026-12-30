@@ -11,7 +11,6 @@ from pydantic import BaseModel
 
 from tracer.entrypoints.http.dependencies import ContainerDep, PrincipalDep
 from tracer.modules.governance.application.ports import PolicyVersion
-from tracer.modules.orchestration.application.insights import insights_view
 
 router = APIRouter(prefix="/api/v1", tags=["operations"])
 
@@ -23,6 +22,7 @@ class MeOut(BaseModel):
     name: str
     role: str
     tenant: str
+    demo: bool  # the web app offers example disruptions
 
 
 class PolicyOut(BaseModel):
@@ -42,7 +42,13 @@ class OperationsOut(BaseModel):
 @router.get("/me", summary="The caller, as the token says")
 async def me(container: ContainerDep, by: PrincipalDep) -> MeOut:
     tenant = await container.access.tenant(by.tenant_id)
-    return MeOut(user_id=by.user_id.value, name=by.name, role=by.role.value, tenant=tenant.name)
+    return MeOut(
+        user_id=by.user_id.value,
+        name=by.name,
+        role=by.role.value,
+        tenant=tenant.name,
+        demo=by.tenant_id.value == container.settings.demo_tenant,
+    )
 
 
 @router.get("/policy", summary="The rules plans are made and approved under")
@@ -59,7 +65,7 @@ async def change_policy(
 
 @router.get("/insights", summary="What finished cases say about what works")
 async def insights(container: ContainerDep, by: PrincipalDep) -> dict[str, Any]:
-    return insights_view(await container.memory.episodes(by.tenant_id))
+    return await container.insights.view(by.tenant_id)
 
 
 @router.get("/operations", summary="Backlogs, stuck cases and model usage")

@@ -57,7 +57,7 @@ from tracer.modules.orchestration.application.situation import (
 from tracer.modules.orchestration.application.views import (
     amount_text,
     diagnosis_view,
-    disruption_view,
+    finding_view,
     flows_from,
     limits_from,
     limits_view,
@@ -433,7 +433,7 @@ class CaseWorkflow:
             if not any(a.status is AttemptStatus.COMMITTED for a in attempts):
                 await self._s.holds.release(tenant, case_id)  # else the goods are really used
             if case.status is CaseStatus.DISMISSED:  # a false alarm must not reach other cases
-                await self._s.analyses.save(tenant, case_id, {"disruption": None})
+                await self._s.analyses.save(tenant, case_id, {"finding": None})
             return Step.END
         approved = plan is not None and plan.status is PlanStatus.APPROVED
         return Step.EXECUTE if approved else Step.DECIDE
@@ -564,7 +564,7 @@ def _impact(situation: Situation, baseline: Option) -> dict[str, Any]:
     attributions = attribute(situation.network, situation.disruption)
     return {
         "situation": situation_view(situation),
-        "disruption": disruption_view(situation.disruption),  # for other cases to count with
+        "finding": finding_view(situation),  # for other cases to count with
         "impact": outcome_view(baseline.likely, attributions),
     }
 

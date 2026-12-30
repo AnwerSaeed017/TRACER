@@ -24,6 +24,7 @@ from typing import Any, Final, Protocol
 
 from tracer.modules.decisioning.application.supply_holds import (
     HOLD_LIFETIME,
+    NEVER,
     Hold,
     SourceKey,
     SupplyHolds,
@@ -106,6 +107,7 @@ class Situation:
     network: Network
     disruption: Disruption
     capacity: Mapping[SourceKey, Decimal]  # before subtracting other cases' holds
+    lasts_until: datetime  # as far as known; other cases count with it until then
     broken: frozenset[Hold]  # what earlier plans promised and this disruption breaks
     keys: Mapping[str, str]  # node id -> the business key other systems know it by
     named: tuple[GraphNode, ...]  # what the report is about, resolved
@@ -120,11 +122,20 @@ class Situation:
         return frozenset(str(n.id) for n in self.named) | frozenset(self.network.products)
 
 
-class KnownDisruptions(Protocol):
-    async def disruptions(
-        self, tenant_id: TenantId, *, excluding: DisruptionCaseId, since: datetime | None
-    ) -> list[Disruption]:
-        """What other cases last worked on after ``since`` (None: ever) found out."""
+@dataclass(frozen=True, slots=True)
+class Finding:
+    """What one case found out, and which, so that a wrong report can be traced and dismissed."""
+
+    case: str
+    disruption: Disruption
+
+
+class Findings(Protocol):
+    async def of_other_cases(
+        self, tenant_id: TenantId, *, excluding: DisruptionCaseId, now: datetime, since: datetime
+    ) -> list[Finding]:
+        """Of every case that was not dismissed and is expected to last beyond ``now``, or was
+        worked on after ``since``."""
         ...
 
 
@@ -135,7 +146,7 @@ class SituationBuilder:
         explorer: GraphExplorer,
         imports: ImportLog,
         holds: SupplyHolds,
-        others: KnownDisruptions,
+        findings: Findings,
         access: AccessControl,
         clock: Clock,
     ) -> None:
@@ -143,7 +154,7 @@ class SituationBuilder:
         self._explorer = explorer
         self._imports = imports
         self._holds = holds
-        self._others = others
+        self._findings = findings
         self._access = access
         self._clock = clock
 
@@ -185,10 +196,12 @@ class SituationBuilder:
         )
         held = await self._holds.of_other_cases(tenant, case.id, data_as_of=as_of)
         # As with holds: the ERP gets that long to show what a case found out.
-        since = None if as_of is None else as_of - HOLD_LIFETIME
-        others = await self._others.disruptions(tenant, excluding=case.id, since=since)
+        since = NEVER if as_of is None else as_of - HOLD_LIFETIME
+        findings = await self._findings.of_other_cases(
+            tenant, excluding=case.id, now=now, since=since
+        )
         return _Assembly(
-            case, policy.policy, policy.version, named, hit, supply, held, _joined(others), notes,
+            case, policy.policy, policy.version, named, hit, supply, held, findings, notes,
             now, as_of,
         ).build()  # fmt: skip
 
@@ -249,17 +262,21 @@ def _oldest(
     return min(known.values(), default=None)
 
 
-def _joined(disruptions: Sequence[Disruption]) -> Disruption:
-    """All of them at once; of two delays of one shipment, the longer."""
+def _joined(findings: Sequence[Finding]) -> tuple[Disruption, dict[str, str]]:
+    """All of them at once, and which case says so about each thing. Of two delays, the longer."""
     delays: dict[str, int] = {}
-    for d in disruptions:
+    said_by: dict[str, str] = {}
+    lots: set[str] = set()
+    suppliers: set[str] = set()
+    for finding in findings:
+        d, name = finding.disruption, f"the case '{finding.case}'"
         for shipment, days in d.delay_days.items():
-            delays[shipment] = max(days, delays.get(shipment, 0))
-    return Disruption(
-        delays,
-        frozenset().union(*(d.unusable_lots for d in disruptions)),
-        frozenset().union(*(d.unavailable_suppliers for d in disruptions)),
-    )
+            if days > delays.get(shipment, 0):
+                delays[shipment], said_by[shipment] = days, name
+        lots |= d.unusable_lots
+        suppliers |= d.unavailable_suppliers
+        said_by |= dict.fromkeys(d.unusable_lots | d.unavailable_suppliers, name)
+    return Disruption(delays, frozenset(lots), frozenset(suppliers)), said_by
 
 
 def _direct_hits(
@@ -320,14 +337,15 @@ class _Assembly:
         hit: set[GraphNodeId],
         graph: Subgraph,
         held: Sequence[Hold],
-        known: Disruption,
+        findings: Sequence[Finding],
         notes: _Notes,
         now: datetime,
         as_of: datetime | None,
     ) -> None:
         self.case, self.policy, self.policy_version = case, policy, policy_version
         self.named, self.hit, self.graph, self.held = named, hit, graph, held
-        self.known, self.notes, self.now, self.as_of = known, notes, now, as_of
+        self.known, self.said_by = _joined(findings)
+        self.notes, self.now, self.as_of = notes, now, as_of
         self.labels = {str(i): _label(n) for i, n in graph.nodes.items()}
         self.units: dict[str, str] = {}
         self.edges: dict[str, list[Assertion]] = defaultdict(list)
@@ -379,6 +397,7 @@ class _Assembly:
             network=self._without_holds(network, broken),
             disruption=disruption,
             capacity=capacity,
+            lasts_until=self._lasts_until(),
             broken=broken,
             keys={str(n.id): _key(n) for n in self.graph.nodes.values()},
             named=tuple(self.named.values()),
@@ -579,6 +598,13 @@ class _Assembly:
         failed = suppliers if kind is DisruptionKind.SUPPLIER_FAILURE else frozenset()
         return Disruption(delays, unavailable_suppliers=failed)
 
+    def _lasts_until(self) -> datetime:
+        window = self.case.impact_window
+        if window is not None:
+            return window.end
+        days = self.policy.assumed_delay_days.get(self.case.kind.value, 5)
+        return self.case.detected_at + days * DAY
+
     def _delay(self, shipment: str) -> int:
         """The reporter's own estimate, else what another case or the ERP knows, else the tenant's
         assumption."""
@@ -593,7 +619,9 @@ class _Assembly:
             return stated
         if elsewhere := self.known.delay_days.get(shipment, 0):
             days = max(booked, elsewhere)
-            self.notes.assume(f"{self.labels[shipment]}: {days} days late, as another case found")
+            self.notes.assume(
+                f"{self.labels[shipment]}: {days} days late, says {self.said_by[shipment]}"
+            )
             return days
         if booked:
             return booked
@@ -614,12 +642,14 @@ class _Assembly:
         for s in network.shipments:
             if s.id in delays:
                 days = self.known.delay_days[s.id]
-                self.notes.assume(f"{s.label} is {days} days late, as another case says")
+                self.notes.assume(f"{s.label} is {days} days late, says {self.said_by[s.id]}")
         for lot in network.lots:
             if lot.id in on_hold:
-                self.notes.assume(f"{lot.label} is on hold, as another case says")
-        for supplier in sorted({o.label for o in network.offers if o.supplier_id in failed}):
-            self.notes.assume(f"{supplier} cannot deliver, as another case says")
+                self.notes.assume(f"{lot.label} is on hold, says {self.said_by[lot.id]}")
+        for offer in network.offers:
+            if offer.supplier_id in failed:
+                said_by = self.said_by[offer.supplier_id]
+                self.notes.assume(f"{offer.label} cannot deliver, says {said_by}")
         return replace(
             network,
             shipments=tuple(

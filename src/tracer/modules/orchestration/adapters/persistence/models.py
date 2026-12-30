@@ -76,4 +76,4 @@ class CaseAnalysisRecord(Base):
     sections: Mapped[dict[str, Any]] = mapped_column(JSONB)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
-    __table_args__ = (Index("ix_case_analyses_tenant", "tenant_id", "updated_at"),)
+    __table_args__ = (Index("ix_case_analyses_tenant", "tenant_id"),)

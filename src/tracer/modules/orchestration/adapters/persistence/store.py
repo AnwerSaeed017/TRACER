@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import DateTime, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -18,8 +18,8 @@ from tracer.modules.orchestration.application.runner import (
     RunView,
     StepRecord,
 )
-from tracer.modules.orchestration.application.views import disruption_from
-from tracer.modules.reasoning.domain.network import Disruption
+from tracer.modules.orchestration.application.situation import Finding
+from tracer.modules.orchestration.application.views import finding_from
 from tracer.shared.clock import Clock
 from tracer.shared.identifiers import DisruptionCaseId, TenantId
 
@@ -199,18 +199,20 @@ class SqlAlchemyAnalysisStore:
             )
             return {DisruptionCaseId(case): dict(sections) for case, sections in rows}
 
-    async def disruptions(
-        self, tenant_id: TenantId, *, excluding: DisruptionCaseId, since: datetime | None
-    ) -> list[Disruption]:
-        found = CaseAnalysisRecord.sections["disruption"]
-        query = select(found).where(
-            CaseAnalysisRecord.tenant_id == tenant_id.value,
-            CaseAnalysisRecord.case_id != excluding.value,
-        )
-        if since is not None:
-            query = query.where(CaseAnalysisRecord.updated_at > since)
+    async def of_other_cases(
+        self, tenant_id: TenantId, *, excluding: DisruptionCaseId, now: datetime, since: datetime
+    ) -> list[Finding]:
+        finding = CaseAnalysisRecord.sections["finding"]
+        until = finding["until"].astext.cast(DateTime(timezone=True))
         async with self._sessions() as session:
-            return [disruption_from(d) for d in await session.scalars(query) if d is not None]
+            rows = await session.scalars(
+                select(finding).where(
+                    CaseAnalysisRecord.tenant_id == tenant_id.value,
+                    CaseAnalysisRecord.case_id != excluding.value,
+                    or_(CaseAnalysisRecord.updated_at > since, until > now),
+                )
+            )
+            return [finding_from(f) for f in rows if f is not None]
 
     async def save(
         self, tenant_id: TenantId, case_id: DisruptionCaseId, sections: Mapping[str, Any]

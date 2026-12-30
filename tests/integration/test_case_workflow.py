@@ -80,7 +80,9 @@ async def test_the_next_similar_case_remembers(world: World) -> None:
     # The first case's report is found through the graph: both affect the same port.
     assert {e["distance"] for e in analysis["evidence"]} == {0, 1}
     # It does not say how long: what the first case found is used, not the policy's guess.
-    assert any("7 days late, as another case" in a for a in analysis["situation"]["assumptions"])
+    assert any(
+        "7 days late, says the case 'Port" in a for a in analysis["situation"]["assumptions"]
+    )
     assert any("other recovery plans" in a for a in analysis["situation"]["assumptions"])
 
 
@@ -325,7 +327,7 @@ async def test_two_disruptions_at_once_are_planned_as_what_they_are_together(wor
 
     second = await world.email("Shipment late", "SHIP-504 is delayed by 9 days.")
     analysis = await world.analysis(second)
-    known = "is 25 days late, as another case says"
+    known = "is 25 days late, says the case 'Shipment late'"
     assert any("SHIP-501" in a and known in a for a in analysis["situation"]["assumptions"])
     assert {s["label"] for s in analysis["situation"]["shipments"]} == {"SHIP-504"}
     late = {o["label"]: o for o in analysis["impact"]["orders"] if o["late_days"]}
@@ -347,3 +349,9 @@ async def test_nothing_is_bought_from_a_supplier_another_case_knows_has_failed(
     analysis = await world.analysis(case)
     assert "SUP-003" not in str(analysis["options"])
     assert any("SUP-003" in a for a in analysis["situation"]["assumptions"])
+
+    # Fresh ERP data does not end a failure that is expected to last 40 days.
+    world.container.clock.advance(timedelta(days=20))  # type: ignore[attr-defined]
+    await world.load_company()
+    later = await world.email(CONGESTION[0], "Congestion at PORT-KHI, delayed by 30 days.")
+    assert "SUP-003" not in str((await world.analysis(later))["options"])

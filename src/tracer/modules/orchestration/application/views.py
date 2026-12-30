@@ -1,7 +1,7 @@
 """What a case analysis looks like when stored and shown: plain JSON, amounts as strings.
 
 Only what code decided is read back: the planner's flows (``flows_from``) and what a disruption
-changes (``disruption_from``). Everything else is for people, never input to a decision.
+changes (``finding_from``). Everything else is for people, never input to a decision.
 """
 
 from collections.abc import Mapping, Sequence
@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Any
 
 from tracer.modules.decisioning.domain.values import PlannedAction
-from tracer.modules.orchestration.application.situation import Situation
+from tracer.modules.orchestration.application.situation import Finding, Situation
 from tracer.modules.reasoning.domain.abduction import Diagnosis, Hypothesis, Observation
 from tracer.modules.reasoning.domain.counterfactual import Attribution
 from tracer.modules.reasoning.domain.deduction import Outcome
@@ -125,19 +125,25 @@ def limits_from(data: Mapping[str, Any]) -> Limits:
     )
 
 
-def disruption_view(disruption: Disruption) -> Json:
+def finding_view(situation: Situation) -> Json:
+    disruption = situation.disruption
     return {
+        "case": situation.case.summary[:80],
+        "until": situation.lasts_until.isoformat(),
         "delay_days": dict(disruption.delay_days),
         "unusable_lots": sorted(disruption.unusable_lots),
         "unavailable_suppliers": sorted(disruption.unavailable_suppliers),
     }
 
 
-def disruption_from(data: Mapping[str, Any]) -> Disruption:
-    return Disruption(
-        data["delay_days"],
-        frozenset(data["unusable_lots"]),
-        frozenset(data["unavailable_suppliers"]),
+def finding_from(data: Mapping[str, Any]) -> Finding:
+    return Finding(
+        data["case"],
+        Disruption(
+            data["delay_days"],
+            frozenset(data["unusable_lots"]),
+            frozenset(data["unavailable_suppliers"]),
+        ),
     )
 
 

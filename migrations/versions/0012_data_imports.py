@@ -1,4 +1,4 @@
-"""data imports, and analyses found by age
+"""data imports
 
 Revision ID: 0012
 Revises: 0011
@@ -24,11 +24,7 @@ def upgrade() -> None:
         sa.Column("as_of", sa.DateTime(timezone=True), nullable=False),
         sa.PrimaryKeyConstraint("tenant_id", "source_system", name=op.f("pk_data_imports")),
     )
-    op.drop_index("ix_case_analyses_tenant", table_name="case_analyses")
-    op.create_index("ix_case_analyses_tenant", "case_analyses", ["tenant_id", "updated_at"])
 
 
 def downgrade() -> None:
-    op.drop_index("ix_case_analyses_tenant", table_name="case_analyses")
-    op.create_index("ix_case_analyses_tenant", "case_analyses", ["tenant_id"])
     op.drop_table("data_imports")

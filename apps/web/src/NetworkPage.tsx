@@ -85,6 +85,7 @@ const STAGES: [string, string[]][] = [
   ["Where goods come from", ["SUPPLIER", "FACTORY", "PRODUCT"]],
   ["On the way", ["SHIPMENT", "CARRIER", "PORT"]],
   ["In stock", ["WAREHOUSE", "INVENTORY_LOT", "ALLOCATION"]],
+  ["Made here", ["PRODUCTION_ORDER"]],
   ["Who waits for them", ["CUSTOMER_ORDER", "CUSTOMER"]],
 ];
 
@@ -92,7 +93,9 @@ function Chain({ chosen, onList }: { chosen: string; onList: (type: string) => v
   const { data, error } = useApi<Record<string, number>>("/graph/counts");
   const known = STAGES.flatMap(([, types]) => types);
   const more = Object.keys(data ?? {}).filter((type) => !known.includes(type));
-  const stages = more.length > 0 ? [...STAGES, ["Everything else", more] as (typeof STAGES)[0]] : STAGES;
+  const stages = [...STAGES, ["Everything else", more] as (typeof STAGES)[0]].filter(
+    ([, types]) => types.some((type) => !data || data[type]),
+  );
   return (
     <main className="sheet wide">
       <h1>Supply network</h1>
@@ -101,6 +104,11 @@ function Chain({ chosen, onList }: { chosen: string; onList: (type: string) => v
         one kind of thing, or find something by its code or name.
       </p>
       {error && <p className="problem">{error}</p>}
+      {stages.length === 0 && (
+        <p>
+          Nothing is known yet. <a href="#/data">Bring your lists</a>
+        </p>
+      )}
       <ol className="chain">
         {stages.map(([stage, types]) => (
           <li key={stage}>

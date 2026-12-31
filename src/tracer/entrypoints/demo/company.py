@@ -1,4 +1,4 @@
-"""Northwind Industrial (fictional): imports pumps, valves and motors, serves two warehouses.
+"""Northwind Industrial (fictional): imports pumps, valves and motors, makes fans, two warehouses.
 
 Dates are relative to the moment it is loaded, so the demo never goes stale. The numbers are
 small enough to check a plan by hand:
@@ -7,6 +7,8 @@ small enough to check a plan by hand:
     (pumps, day 15). SHIP-503 (valves) takes another port. ORD-101 and ORD-102 need more pumps
     than Karachi has; Lahore has 60 (10 are safety stock); a second supplier sells at least 50.
     ORD-105 waits for the pumps of SHIP-504, which has not left the main supplier yet.
+    MO-201 makes 40 fans in Lahore from 80 bearings: 12 are there, SHIP-505 brings 6 boxes of 12 on
+    day 4. ORD-106 waits for all 40 fans. A supplier nearby sells bearings by the box.
 """
 
 from collections.abc import Mapping
@@ -27,6 +29,9 @@ def rows(now: datetime) -> tuple[list[EntityRow], list[RelationRow]]:
 
     def each(amount: int) -> dict[str, str]:
         return {"amount": str(amount), "unit": "EACH"}
+
+    def boxes(amount: int) -> dict[str, str]:
+        return {"amount": str(amount), "unit": "BOX"}
 
     entities: list[EntityRow] = []
     relations: list[RelationRow] = []
@@ -122,6 +127,34 @@ def rows(now: datetime) -> tuple[list[EntityRow], list[RelationRow]]:
         relation("FULFILLED_FROM", key, "WH-KHI")
         for product, quantity in needs.items():
             relation("REQUIRES", key, product, quantity=each(quantity))
+    entity("SUPPLIER", "SUP-004", "Izmir Bearings", country="TR")
+    entity("SUPPLIER", "SUP-005", "Ravi Trading", country="PK")
+    entity("PRODUCT", "SKU-B7", "Bearing B7", unit_of_measure="EACH", box_contains=each(12))
+    entity("PRODUCT", "SKU-F3", "Cooling fan F3", unit_of_measure="EACH")
+    relation("MADE_FROM", "SKU-F3", "SKU-B7", quantity=each(2))
+    relation("MADE_AT", "SKU-F3", "WH-LHE", days=3, cost_per_unit=usd(25),
+             available_quantity=each(20))  # fmt: skip
+    relation("SUPPLIES", "SUP-005", "SKU-B7", unit_price=usd(168), sold_in=boxes(1),
+             lead_time_days=2, available_quantity=boxes(10))  # fmt: skip
+    entity("INVENTORY_LOT", "LOT-D1", "LOT-D1")
+    relation("STORED_AT", "LOT-D1", "WH-LHE")
+    relation("LOT_OF", "LOT-D1", "SKU-B7", quantity=boxes(1))
+    entity("SHIPMENT", "SHIP-505", "SHIP-505", status="planned", planned_arrival=day(4),
+           expected_arrival=day(4), purchase_value=usd(792), cancellation_fee=usd(100))  # fmt: skip
+    relation("SENT_BY", "SHIP-505", "SUP-004")
+    relation("DESTINED_FOR", "SHIP-505", "WH-LHE")
+    relation("CARRIES", "SHIP-505", "SKU-B7", quantity=boxes(6))
+    entity("PRODUCTION_ORDER", "MO-201", "MO-201", status="planned", planned_start=day(5),
+           planned_finish=day(8))  # fmt: skip
+    relation("MADE_AT", "MO-201", "WH-LHE")
+    relation("PRODUCES", "MO-201", "SKU-F3", quantity=each(40))
+    relation("REQUIRES", "MO-201", "SKU-B7", quantity=each(80))
+    entity("CUSTOMER", "CUS-04", "Punjab Textile Mills", country="PK")
+    entity("CUSTOMER_ORDER", "ORD-106", "ORD-106", status="open", promised_date=day(10),
+           late_penalty_per_day=usd(400))  # fmt: skip
+    relation("PLACED_BY", "ORD-106", "CUS-04")
+    relation("FULFILLED_FROM", "ORD-106", "WH-LHE")
+    relation("REQUIRES", "ORD-106", "SKU-F3", quantity=each(40))
     entity("ALLOCATION", "ALC-1", "ALC-1", status="reserved")
     relation("ALLOCATES", "ALC-1", "LOT-A1", quantity=each(10))
     relation("FOR_ORDER", "ALC-1", "ORD-102")

@@ -219,6 +219,17 @@ test("a visitor tries the demo with one click", async ({ page }) => {
   await carriedOut(page);
 });
 
+test("a late component stops what is made from it", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Approver" }).click();
+  await page.getByRole("button", { name: /SHIP-505 is held at the border/ }).click();
+  await open(page, "SHIP-505 is held at the border for twelve days");
+  await expect(decision(page)).toContainText("Bearing B7");
+  await expect(decision(page)).toContainText("Cancel the purchase that comes with SHIP-505");
+  await decision(page).getByRole("button", { name: "Approve and carry out" }).click();
+  await carriedOut(page);
+});
+
 test("signing in with the company's own account", async ({ page, context }) => {
   const signIn = async (name: string) => {
     await page.goto("/");

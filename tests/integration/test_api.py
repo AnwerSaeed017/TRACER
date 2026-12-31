@@ -176,14 +176,14 @@ async def test_the_graph_shows_facts_with_their_sources(api: Api) -> None:
     assert before_import["edges"] == []
 
     suppliers = await api.call(
-        viewer, "GET", "/api/v1/graph/nodes", params={"type": "SUPPLIER", "limit": 2}
+        viewer, "GET", "/api/v1/graph/nodes", params={"type": "SUPPLIER", "limit": 3}
     )
-    assert len(suppliers["items"]) == 2
+    assert len(suppliers["items"]) == 3
     rest = await api.call(
         viewer, "GET", "/api/v1/graph/nodes",
-        params={"type": "SUPPLIER", "limit": 2, "after": suppliers["next_cursor"]},
+        params={"type": "SUPPLIER", "limit": 3, "after": suppliers["next_cursor"]},
     )  # fmt: skip
-    assert len(rest["items"]) == 1
+    assert len(rest["items"]) == 2
     assert rest["next_cursor"] is None
 
     ontology = await api.call(viewer, "GET", "/api/v1/ontology")

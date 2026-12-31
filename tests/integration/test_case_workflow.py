@@ -76,6 +76,20 @@ async def test_from_an_email_to_a_resolved_case(world: World) -> None:
     assert (episode.cause, episode.succeeded) == ("port_congestion", True)
 
 
+async def test_the_demo_shows_what_a_late_component_stops(world: World) -> None:
+    """12 of 80 bearings are there. The late 72 are called off and 6 boxes bought nearby:
+    1,008 + 100 to call it off - 792 saved, instead of days at 400."""
+    case = await world.email("SHIP-505", "SHIP-505 is held at the border and delayed by 12 days.")
+    analysis = await world.analysis(case)
+    late = {o["label"]: o["late_days"] for o in analysis["impact"]["orders"] if o["late_days"]}
+    assert late == {"ORD-106": 9}  # there on day 16, made in 3 days, promised for day 10
+    texts = [a["description"] for a in analysis["proposal"]["actions"]]
+    assert [t.split()[0] for t in texts] == ["Buy", "Cancel"]
+    assert analysis["proposal"]["spend"]["amount"] == "1108.00"
+    await world.approve(case)
+    assert await world.status(case) is RunStatus.DONE
+
+
 async def test_the_next_similar_case_remembers(world: World) -> None:
     first = await world.email(*CONGESTION)
     await world.approve(first)

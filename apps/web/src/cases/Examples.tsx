@@ -41,6 +41,15 @@ const EXAMPLES: [string, Report][] = [
       days: 14,
     },
   ],
+  [
+    "Bearings for the fans that are made in Lahore. A customer waits for the fans.",
+    {
+      kind: "shipment_delay",
+      summary: "SHIP-505 is held at the border for twelve days",
+      references: { shipments: ["SHIP-505"] },
+      days: 12,
+    },
+  ],
 ];
 
 export function Examples({ onReported }: { onReported: () => void }) {

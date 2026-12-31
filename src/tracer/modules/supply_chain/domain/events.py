@@ -4,6 +4,7 @@ from typing import ClassVar
 from tracer.modules.supply_chain.domain.values import (
     AffectedEntities,
     DisruptionKind,
+    Mention,
     ResolutionOutcome,
 )
 from tracer.shared.aggregate import DomainEvent
@@ -26,6 +27,15 @@ class EvidenceRecorded(DomainEvent):
 
     case_id: DisruptionCaseId
     evidence_id: EvidenceId
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AffectedNamed(DomainEvent):
+    EVENT_TYPE: ClassVar[str] = "supply_chain.affected_named"
+
+    case_id: DisruptionCaseId
+    things: frozenset[Mention]  # all of them, as they stand now
+    named_by: UserId
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

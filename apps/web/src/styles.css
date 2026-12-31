@@ -289,6 +289,7 @@ th .whisker { width: 14px; }
 .actionlist .failed small, .actionlist .outcome_unknown small { color: var(--late); font-weight: 700; }
 .kinds { display: grid; gap: 8px; }
 .kinds .actionlist { margin: 8px 0; max-height: 300px; overflow-y: auto; }
+.affected { display: grid; gap: 14px; }
 .closing { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 14px; border-top: 1px solid var(--ink-2); }
 .closing button, .decision > button:not(.primary) { font-size: 12px; min-height: 30px; padding-inline: 10px; justify-self: start; }
 .reason { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; width: 100%; }
@@ -304,7 +305,7 @@ button.cite { text-decoration: underline; }
 
 .asof { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; }
 .asof label { font-size: 12px; }
-.finder { display: flex; gap: 6px; }
+.finder { display: flex; gap: 6px; margin-bottom: 6px; }
 .finder input { flex: 1; min-width: 0; }
 .mapbox { overflow-x: auto; background: var(--shallow); padding: 20px; }
 .map { position: relative; margin-inline: auto; }

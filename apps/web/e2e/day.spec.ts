@@ -60,6 +60,24 @@ test("a supplier can deliver less: no order is hit, and the case is closed", asy
   await expect(decision(approver).getByText("Closed by Amir")).toBeVisible();
 });
 
+test("nobody knows what a report is about: a planner says it, and only then is it calculated", async ({ at }) => {
+  const planner = await at("unclear").person("planner", "Petra");
+  const what = "Something is wrong with a ship";
+  await report(planner, "Shipment delay", what, [], 7);
+  await expect(planner.getByText(/It is not known yet what this affects/)).toBeVisible();
+  await expect(planner.getByText(/No order becomes late|Nothing is needed|No action needed/)).toHaveCount(0);
+  await planner.goto("/#/cases");
+  const row = planner.locator(".risks tr", { hasText: what });
+  await expect(row).toContainText("not known yet");
+  await expect(row).toContainText("Say what is affected");
+  await open(planner, what);
+  await decision(planner).getByLabel("Code or name").fill("SHIP-501");
+  await decision(planner).getByRole("button", { name: "Add SHIP-501" }).click();
+  await decision(planner).getByRole("button", { name: "Work out the impact" }).click();
+  await expect(planner.getByText(/If nobody acts, \d of \d orders? (is|are) late/)).toBeVisible();
+  await expect(planner.getByText("because Petra said what is affected")).toBeVisible();
+});
+
 test("two disruptions at once do not promise the same goods twice", async ({ at }) => {
   const approver = await at("overlap").person("approver", "Amir");
   await report(approver, "Port congestion", "Karachi port closed", ["PORT-KHI"], 7);
@@ -228,6 +246,32 @@ test("a late component stops what is made from it", async ({ page }) => {
   await expect(decision(page)).toContainText("Cancel the purchase that comes with SHIP-505");
   await decision(page).getByRole("button", { name: "Approve and carry out" }).click();
   await carriedOut(page);
+});
+
+test("finding one's way: the menu leaves a form, a search can be repeated, a wrong address leads home", async ({ at }) => {
+  const page = await at("viewer").person("planner", "Pia");
+  const heading = page.getByRole("heading", { level: 1 });
+  await page.getByRole("button", { name: "Report a disruption" }).click();
+  await expect(heading).toHaveText("Report a disruption");
+  await page.getByRole("navigation").getByRole("link", { name: "Cases" }).click();
+  await expect(heading).not.toHaveText("Report a disruption");
+
+  await page.goto("/#/network");
+  const find = async () => {
+    await page.getByLabel("Code or name").fill("SHIP-501");
+    await page.getByRole("button", { name: "Find", exact: true }).click();
+    await expect(heading).toHaveText("SHIP-501");
+  };
+  await find();
+  await page.getByRole("navigation").getByRole("link", { name: "Network" }).click();
+  await expect(heading).toHaveText("Supply network");
+  await find(); // the same words again
+  await page.getByRole("navigation").getByRole("link", { name: "Network" }).click();
+  await page.getByLabel("Or browse by type").selectOption({ label: "Supplier" });
+  await find(); // a type looked at before does not hide what is searched now
+
+  await page.goto("/#/cases/abc");
+  await expect(page.getByRole("button", { name: "Report a disruption" })).toBeVisible();
 });
 
 test("signing in with the company's own account", async ({ page, context }) => {

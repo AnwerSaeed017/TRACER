@@ -242,7 +242,7 @@ function Result({ preview, table, mapping, onExplain }: { preview: Preview; tabl
     <section>
       <h2>
         {read.used === read.lines
-          ? `All ${count(read.lines, "line")} can be used`
+          ? `${read.lines === 1 ? "The line" : `All ${read.lines} lines`} can be used`
           : `${read.used} of ${count(read.lines, "line")} can be used`}
       </h2>
       {explain.length > 0 && (

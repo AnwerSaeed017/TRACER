@@ -83,6 +83,11 @@ describe("the way of a case", () => {
     expect(at({ analysis: { impact: analysis.impact } })).toContain("Impact:passed Cause:here Options:ahead");
   });
 
+  it("stays at the impact as long as nobody knows what is affected", () => {
+    const impact = { ...analysis.impact!, unclear: true };
+    expect(at({ analysis: { ...analysis, impact } })).toContain("Impact:here Cause:ahead Options:ahead");
+  });
+
   it("ends at the decision if nothing was carried out", () => {
     const closure = { at: "", by: "", outcome: "dismissed", text: "" };
     expect(at({ closure })).not.toContain("Carried out");

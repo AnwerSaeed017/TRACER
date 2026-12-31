@@ -210,6 +210,7 @@ function Programs({ tables, source }: { tables: Table[]; source: string }) {
                 onClick={() =>
                   void run("end", async () => {
                     await call("DELETE", `/connections/${c.id}`);
+                    setToken(null); // it may be the one that has just ended
                     await reload();
                   })
                 }

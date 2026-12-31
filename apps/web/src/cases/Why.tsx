@@ -79,6 +79,11 @@ export function Why({ analysis }: { analysis: Analysis }) {
 
 const GRAPH = "knowledge-graph";
 
+/** One sentence can say two things; it is quoted once. */
+const once = (seen: Hypothesis["supported_by"]) => [
+  ...new Map(seen.map((s) => [`${s.evidence_id} ${s.quote}`, s])).values(),
+];
+
 function Seen(props: { hypothesis: Hypothesis; onOpen: (id: string, quote: string) => void }) {
   const { supported_by, weakened_by } = props.hypothesis;
   const line = (sign: string, s: Hypothesis["supported_by"][number]) => (
@@ -95,8 +100,8 @@ function Seen(props: { hypothesis: Hypothesis; onOpen: (id: string, quote: strin
   );
   return (
     <ul className="plain">
-      {supported_by.map((s) => line("For:", s))}
-      {weakened_by.map((s) => line("Against:", s))}
+      {once(supported_by).map((s) => line("For:", s))}
+      {once(weakened_by).map((s) => line("Against:", s))}
     </ul>
   );
 }

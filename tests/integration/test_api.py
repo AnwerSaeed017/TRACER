@@ -147,6 +147,33 @@ async def test_replanning_with_limits_and_an_outdated_approval(api: Api) -> None
     assert (await api.call(planner, "GET", path))["closure"]["text"] == "handled by phone"
 
 
+async def test_a_report_about_nothing_known_is_not_an_all_clear(api: Api) -> None:
+    planner = await api.token(Role.PLANNER, "Petra")
+    await api.call(
+        planner, "POST", "/api/v1/reports", expect=202,
+        json={"kind": "other", "summary": "Something is wrong somewhere"},
+        headers={"Idempotency-Key": "phone-call-2"},
+    )  # fmt: skip
+    await api.world.settle()
+    [item] = (await api.call(planner, "GET", "/api/v1/cases"))["items"]
+    assert item["needs"] == "affected"
+    assert (item["late_orders"], item["if_nothing"]) == (None, None)
+
+    path = f"/api/v1/cases/{item['id']}/affected"
+    harbour = {"things": [{"type": "PORT", "key": "PORT-KHI"}]}
+    viewer = await api.token(Role.VIEWER, "Vera")
+    await api.call(viewer, "POST", path, expect=403, json=harbour)
+    unknown = {"things": [{"type": "PORT", "key": "PORT-NOWHERE"}]}
+    problem = await api.call(planner, "POST", path, expect=409, json=unknown)
+    assert "'PORT-NOWHERE' (port) is not in the master data" in problem["detail"]
+    await api.call(planner, "POST", path, expect=422, json={"things": []})
+
+    case = await api.call(planner, "POST", path, json=harbour)
+    assert case["needs"] == "decision"
+    assert case["late_orders"] > 0
+    assert case["mentions"] == harbour["things"]
+
+
 async def test_a_report_sent_twice_is_one_report(api: Api) -> None:
     planner = await api.token(Role.PLANNER, "Petra")
     send: dict[str, Any] = {
@@ -157,6 +184,14 @@ async def test_a_report_sent_twice_is_one_report(api: Api) -> None:
     first = await api.call(planner, "POST", "/api/v1/reports", **send)
     second = await api.call(planner, "POST", "/api/v1/reports", **send)
     assert second == {"document_id": first["document_id"], "status": "duplicate"}
+
+
+async def test_equally_similar_names_come_in_the_order_people_read_them(api: Api) -> None:
+    token = await api.token(Role.VIEWER, "Vera")
+    page = await api.call(token, "GET", "/api/v1/graph/nodes", params={"q": "SHIP-50"})
+    labels = [n["label"] for n in page["items"] if n["type"] == "SHIPMENT"]
+    assert len(labels) > 3
+    assert labels == sorted(labels)
 
 
 async def test_the_graph_shows_facts_with_their_sources(api: Api) -> None:

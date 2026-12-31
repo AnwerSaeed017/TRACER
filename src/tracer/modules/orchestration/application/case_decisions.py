@@ -1,6 +1,7 @@
 """What people decide about a case. Every method checks the role first, then the policy, and
 leaves the rest to the domain; the workflow is only woken up and reads the result itself."""
 
+from collections.abc import Collection
 from decimal import Decimal
 
 from tracer.modules.decisioning.application.recovery_plans import RecoveryPlans
@@ -13,7 +14,11 @@ from tracer.modules.orchestration.application.case_workflow import CaseWorkflow
 from tracer.modules.orchestration.application.runner import RunStore
 from tracer.modules.reasoning.domain.recovery import Limits, Strategy
 from tracer.modules.supply_chain.application.cases import DisruptionCases
-from tracer.modules.supply_chain.domain.values import CaseResolution, ResolutionOutcome
+from tracer.modules.supply_chain.domain.values import (
+    CaseResolution,
+    Mention,
+    ResolutionOutcome,
+)
 from tracer.shared.errors import BusinessRuleError, NotFoundError
 from tracer.shared.identifiers import DisruptionCaseId
 from tracer.shared.money import Money
@@ -87,6 +92,13 @@ class CaseDecisions:
             because=f"{by.name} planned again",
         )
         await self._workflow.explain(by.tenant_id, case_id)
+
+    async def name_affected(
+        self, by: Principal, case_id: DisruptionCaseId, things: Collection[Mention]
+    ) -> None:
+        by.require(Role.PLANNER)
+        await self._not_under_way(by, case_id)
+        await self._workflow.name_affected(by, case_id, things)
 
     async def dismiss(self, by: Principal, case_id: DisruptionCaseId, reason: str) -> None:
         by.require(Role.PLANNER)

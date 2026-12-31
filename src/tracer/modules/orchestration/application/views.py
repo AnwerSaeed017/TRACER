@@ -173,13 +173,16 @@ class Headline:
     with_plan: Json | None = None  # spend, and what the delays it leaves are expected to cost
     execution: str | None = None
     decide_by: str | None = None
+    unclear: bool = False  # nobody knows what is affected: no number would be true
 
 
 def headline_of(analysis: Mapping[str, Any]) -> Headline:
     impact, proposal = analysis.get("impact") or {}, analysis.get("proposal")
+    unclear = bool(impact.get("unclear"))
     return Headline(
-        late_orders=impact.get("late_orders"),
-        if_nothing=impact.get("expected_total"),
+        late_orders=None if unclear else impact.get("late_orders"),
+        if_nothing=None if unclear else impact.get("expected_total"),
+        unclear=unclear,
         execution=(analysis.get("execution") or {}).get("result"),
         **(
             {

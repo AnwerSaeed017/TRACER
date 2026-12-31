@@ -56,7 +56,7 @@ test("Lahore: seven lists from the accounting system, and the first plan", async
 
   for (const [table, text] of Object.entries(PAKISTAN)) {
     await bring(admin, `${table}.csv`, text);
-    await expect(admin.getByRole("heading", { name: /can be used$/ })).toHaveText(/^All/); // nothing to correct
+    await expect(admin.getByRole("heading", { name: /can be used$/ })).toHaveText(/^(All|The line)/); // nothing to correct
     await admin.getByRole("button", { name: /^Import \d+ line/ }).click();
     await expect(admin.getByRole("status").first()).toBeVisible();
   }

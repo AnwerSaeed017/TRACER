@@ -17,7 +17,7 @@ from tracer.modules.governance.domain.access import PermissionDeniedError
 from tracer.modules.orchestration.application.runner import RunStatus
 from tracer.modules.reasoning.domain.recovery import Strategy
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
-from tracer.modules.supply_chain.domain.values import CaseStatus
+from tracer.modules.supply_chain.domain.values import CaseStatus, Mention
 from tracer.shared.errors import BusinessRuleError
 from tracer.shared.identifiers import DisruptionCaseId, EvidenceId
 
@@ -211,6 +211,38 @@ async def test_a_report_about_nothing_known_says_so(world: World) -> None:
     assert "impact is unknown" in unknown
     assert analysis["proposal"] is None
     assert await world.status(case) is RunStatus.WAITING
+    # Not knowing is not an all-clear: nobody may read here that no order is late.
+    assert analysis["impact"]["unclear"]
+    said = analysis["explanation"]["text"]
+    assert "not known what this affects" in said
+    assert "no order is late" not in said
+    assert "No action is needed" not in said
+
+
+async def test_a_person_says_what_a_report_is_about(world: World) -> None:
+    case = await world.email("Shipment SHIP-999 delayed", "SHIP-999 is delayed by 7 days.")
+    decisions = world.container.decisions
+    with pytest.raises(BusinessRuleError, match=r"'SHIP-998' .shipment. is ambiguous"):
+        await decisions.name_affected(world.planner, case.id, [Mention("SHIPMENT", "SHIP-998")])
+    assert (await world.analysis(case))["impact"]["unclear"]
+
+    await decisions.name_affected(world.planner, case.id, [Mention("SHIPMENT", "SHIP-501")])
+    analysis = await world.analysis(case)
+    assert [n["label"] for n in analysis["situation"]["named"]] == ["SHIP-501"]
+    assert analysis["situation"]["gaps"] == []  # what could not be found is replaced
+    assert not analysis["impact"]["unclear"]
+    assert analysis["impact"]["late_orders"] > 0
+    assert analysis["proposal"] is not None
+    assert "said what is affected" in analysis["options"]["because"]
+    await world.approve(case)
+    assert await world.status(case) is RunStatus.DONE
+
+
+async def test_an_all_clear_needs_everything_the_report_names(world: World) -> None:
+    """SHIP-503 makes nothing late, but nobody knows what SHIP-999 would have carried."""
+    case = await world.email("Delay", "SHIP-503 and SHIP-999 are delayed by 1 day.")
+    impact = (await world.analysis(case))["impact"]
+    assert (impact["late_orders"], impact["unclear"]) == (0, True)
 
 
 async def test_a_failed_supplier_stops_only_what_has_not_left_it(world: World) -> None:

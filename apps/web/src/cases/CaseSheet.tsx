@@ -43,8 +43,17 @@ export function CaseSheet({ id, me, onDecided }: { id: string; me: Me; onDecided
         <p className="lead">
           {words(data.kind)}, reported {moment(data.detected_at)}.{" "}
           {impact ? (
-            impact.late_orders === 0 ? (
-              "No order becomes late because of it."
+            impact.unclear ? (
+              "It is not known yet what this affects, so it may still make orders late."
+            ) : impact.late_orders === 0 ? (
+              Number(impact.expected_total.amount) > 0 ? (
+                <>
+                  As estimated, no order becomes late. It could last longer; if nobody acts, the expected cost is{" "}
+                  <b>{money(impact.expected_total)}</b>.
+                </>
+              ) : (
+                "No order becomes late because of it."
+              )
             ) : (
               <>
                 If nobody acts,{" "}
@@ -61,7 +70,7 @@ export function CaseSheet({ id, me, onDecided }: { id: string; me: Me; onDecided
         </p>
         {error && <p className="problem">{error}</p>}
 
-        {options && (
+        {options && !impact?.unclear && (
           <Options
             data={data}
             me={me}

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -108,6 +108,18 @@ class ReasonIn(_Command):
 
 class ChooseIn(_Command):
     strategy: Strategy
+
+
+class ThingIn(_Command):
+    type: Literal[
+        "SUPPLIER", "SHIPMENT", "PRODUCT", "CUSTOMER_ORDER",
+        "PORT", "CARRIER", "FACILITY", "WAREHOUSE", "FACTORY",
+    ]  # fmt: skip
+    key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+
+
+class AffectedIn(_Command):
+    things: list[ThingIn] = Field(min_length=1, max_length=50)
 
 
 class ReplanIn(_Command):

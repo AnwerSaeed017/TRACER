@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 export const COMPANIES = Object.fromEntries(
   [
     "port", "supplier", "delay", "quality", "capacity", "overlap", "email", "refusal",
-    "two_people", "by_hand", "admin", "viewer", "phone", "sign_on", "faults", "demo",
+    "two_people", "by_hand", "admin", "viewer", "phone", "sign_on", "faults", "demo", "unclear",
   ].map((name, i) => [name, `0e2e0000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`]),
 );
 

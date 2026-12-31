@@ -8,10 +8,17 @@ import { Overview } from "./Overview";
 import { ReportForm } from "./ReportForm";
 
 export function CasesPage({ id, me, open }: PageProps) {
-  const [reporting, setReporting] = useState<{ email?: UnreadEmail } | null>(null);
-  if (reporting)
-    return <ReportForm email={reporting.email} onClose={() => setReporting(null)} onSent={open.reload} />;
-  if (!id) return <Overview me={me} open={open} onReport={(email) => setReporting({ email })} />;
+  const [email, setEmail] = useState<UnreadEmail>();
+  // The form has an address of its own, so that the menu and the browser's back button leave it.
+  if (id === "report" && me.role !== "viewer")
+    return <ReportForm email={email} onClose={() => (location.hash = "#/cases")} onSent={open.reload} />;
+  if (!id || id === "report") {
+    const report = (about?: UnreadEmail) => {
+      setEmail(about);
+      location.hash = "#/cases/report";
+    };
+    return <Overview me={me} open={open} onReport={report} />;
+  }
   return (
     <div className="cases">
       <aside aria-label="Other cases">

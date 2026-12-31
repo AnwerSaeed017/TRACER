@@ -5,6 +5,7 @@ export const NEEDS: Record<Need, string> = {
   decision: "Decide on the plan",
   attention: "Check an action that failed",
   new_plan: "Plan again",
+  affected: "Say what is affected",
   closing: "Close the case",
   by_hand: "Carry the plan out",
   help: "Restart: a step keeps failing",

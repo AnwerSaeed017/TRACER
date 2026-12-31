@@ -15,6 +15,7 @@ from fastapi import APIRouter, Header, Query
 from tracer.bootstrap.composition_root import Container
 from tracer.entrypoints.http.dependencies import ContainerDep, PrincipalDep
 from tracer.entrypoints.http.schemas.cases import (
+    AffectedIn,
     ApprovalOut,
     ApproveIn,
     AttemptOut,
@@ -44,7 +45,7 @@ from tracer.modules.orchestration.application.views import (
     plain,
 )
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
-from tracer.modules.supply_chain.domain.values import OPEN_STATUSES, CaseStatus
+from tracer.modules.supply_chain.domain.values import OPEN_STATUSES, CaseStatus, Mention
 from tracer.platform.messaging.envelope import MessageContext
 from tracer.platform.observability.context import request_id_var
 from tracer.shared.identifiers import DisruptionCaseId, UserId
@@ -197,6 +198,16 @@ async def replan(
     )
 
 
+@router.post("/cases/{case_id}/affected", summary="Say what the report is about")
+async def name_affected(
+    case_id: UUID, body: AffectedIn, container: ContainerDep, by: PrincipalDep
+) -> CaseOut:
+    things = [Mention(t.type, t.key) for t in body.things]
+    return await _decide(
+        container, by, case_id, lambda c: container.decisions.name_affected(by, c, things)
+    )
+
+
 @router.post("/cases/{case_id}/dismiss", summary="Close: this is not a disruption for us")
 async def dismiss(
     case_id: UUID, body: ReasonIn, container: ContainerDep, by: PrincipalDep
@@ -271,7 +282,7 @@ def _summary(
     plan: PlanStatus | None,
     found: Headline,
 ) -> dict[str, Any]:
-    needs = _needs(case, run, plan, found.execution)
+    needs = _needs(case, run, plan, found)
     return {
         "id": case.id.value,
         "kind": case.kind.value,
@@ -294,7 +305,7 @@ def _needs(
     case: DisruptionCase,
     run: RunStatus | None,
     plan: PlanStatus | None,
-    execution: str | None,
+    found: Headline,
 ) -> str | None:
     """What a person has to do now, if anything."""
     if not case.is_open:
@@ -303,13 +314,17 @@ def _needs(
         return "help"  # a step keeps failing
     if run is not RunStatus.WAITING:
         return None  # still being worked on
-    if execution and execution != "completed":
-        return {"needs_attention": "attention", "by_hand": "by_hand"}.get(execution, "new_plan")
+    if found.execution and found.execution != "completed":
+        return {"needs_attention": "attention", "by_hand": "by_hand"}.get(
+            found.execution, "new_plan"
+        )
     if plan is PlanStatus.VALIDATED:
         return "decision"
     if plan is PlanStatus.APPROVED:
         return None  # approved a moment ago; the worker is about to start
-    return "new_plan" if plan is PlanStatus.REJECTED else "closing"
+    if plan is PlanStatus.REJECTED:
+        return "new_plan"
+    return "affected" if found.unclear else "closing"
 
 
 async def _detail(container: Container, by: Principal, case_id: DisruptionCaseId) -> CaseOut:

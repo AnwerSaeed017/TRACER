@@ -9,7 +9,7 @@ export function waypoints(c: Pick<Case, "analysis" | "plan" | "closure" | "attem
   const decided = c.plan?.status === "approved" || c.closure != null;
   const reached: [string, boolean][] = [
     ["Reported", true],
-    ["Impact", impact !== undefined],
+    ["Impact", impact !== undefined && !impact.unclear], // nobody knows yet what it hits
     ["Cause", diagnosis !== undefined],
     ["Options", options !== undefined],
     ["Decision", decided],

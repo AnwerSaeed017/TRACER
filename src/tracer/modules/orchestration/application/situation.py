@@ -20,7 +20,11 @@ from typing import Final, Protocol
 
 from tracer.modules.decisioning.application.supply_holds import HOLD_LIFETIME, NEVER, SupplyHolds
 from tracer.modules.governance.application.access_control import AccessControl
-from tracer.modules.knowledge.application.entity_resolver import EntityResolver, Mention
+from tracer.modules.knowledge.application.entity_resolver import (
+    EntityResolver,
+    Resolution,
+)
+from tracer.modules.knowledge.application.entity_resolver import Mention as Wanted
 from tracer.modules.knowledge.application.graph_explorer import (
     Direction,
     GraphExplorer,
@@ -40,7 +44,7 @@ from tracer.modules.orchestration.application.assembly import (
 )
 from tracer.modules.reasoning.domain.network import SourceKind
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
-from tracer.modules.supply_chain.domain.values import DisruptionKind
+from tracer.modules.supply_chain.domain.values import DisruptionKind, Mention
 from tracer.shared.clock import Clock
 from tracer.shared.errors import BusinessRuleError
 from tracer.shared.identifiers import DisruptionCaseId, EvidenceId, TenantId
@@ -116,17 +120,11 @@ class SituationBuilder:
         policy = await self._access.policy(tenant)
         imported = await self._imports.data_as_of(tenant)  # before the data itself is read
         notes = Notes()
-        named: dict[GraphNodeId, GraphNode] = {}
-        for mention in sorted(case.mentions):
-            found = await self._resolver.resolve(tenant, Mention(mention.key, mention.entity_type))
-            if found.node is not None:
-                named[found.node.id] = found.node
-            else:
-                options = ", ".join(n.display_name for n in found.candidates)
-                notes.gap(
-                    f"'{mention.key}' ({mention.entity_type.lower().replace('_', ' ')}) is "
-                    + (f"ambiguous: {options}" if options else "not in the master data")
-                )
+        found = await self.resolve(tenant, case.mentions)
+        named = {r.node.id: r.node for r in found.values() if r.node is not None}
+        for mention, resolution in found.items():
+            if resolution.node is None:
+                notes.gap(not_found(mention, resolution))
         if not named:
             notes.gap("the report names nothing that is in the master data, so impact is unknown")
 
@@ -154,8 +152,16 @@ class SituationBuilder:
         )
         return Assembly(
             case, policy.policy, policy.version, named, hit, supply, held, findings, notes,
-            now, as_of,
+            now, as_of, all_found=all(r.node is not None for r in found.values()),
         ).build()  # fmt: skip
+
+    async def resolve(
+        self, tenant: TenantId, mentions: Collection[Mention]
+    ) -> dict[Mention, Resolution]:
+        return {
+            m: await self._resolver.resolve(tenant, Wanted(m.key, m.entity_type))
+            for m in sorted(mentions)
+        }
 
     async def _scope(
         self, case: DisruptionCase, products: Collection[GraphNodeId]
@@ -197,6 +203,13 @@ class SituationBuilder:
         graph = await self._walk(situation.case, named, {"AFFECTS": IN}, 1)
         evidence = await self._explorer.evidence(tenant, [e.id for e in graph.edges])
         return frozenset(e.source_id for items in evidence.values() for e in items)
+
+
+def not_found(mention: Mention, resolution: Resolution) -> str:
+    options = ", ".join(n.display_name for n in resolution.candidates)
+    return f"'{mention.key}' ({mention.entity_type.lower().replace('_', ' ')}) is " + (
+        f"ambiguous: {options}" if options else "not in the master data"
+    )
 
 
 def _oldest(

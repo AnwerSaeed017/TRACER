@@ -15,7 +15,7 @@ without it. No model output reaches a quantity, a cost, a limit, an approval or 
 
 import asyncio
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -33,6 +33,7 @@ from tracer.modules.decisioning.domain.values import (
 )
 from tracer.modules.execution.application.plan_executor import ExecutionResult, PlanExecutor
 from tracer.modules.execution.domain.values import AttemptStatus
+from tracer.modules.governance.domain.access import Principal
 from tracer.modules.knowledge.application.assertion_ledger import AssertionLedger, Statement
 from tracer.modules.knowledge.application.entity_registry import EntityRegistry
 from tracer.modules.knowledge.domain.assertions import Evidence
@@ -55,7 +56,7 @@ from tracer.modules.orchestration.application.signals import (
     structural_signals,
     without_instructions,
 )
-from tracer.modules.orchestration.application.situation import SituationBuilder
+from tracer.modules.orchestration.application.situation import SituationBuilder, not_found
 from tracer.modules.orchestration.application.views import (
     amount_text,
     diagnosis_view,
@@ -97,6 +98,7 @@ from tracer.modules.supply_chain.domain.values import (
     AffectedEntities,
     CaseResolution,
     CaseStatus,
+    Mention,
     ResolutionOutcome,
 )
 from tracer.shared.clock import Clock
@@ -435,6 +437,26 @@ class CaseWorkflow:
         )
         return Step.DECIDE
 
+    # ---------------------------------------------------------- name what is affected
+
+    async def name_affected(
+        self, by: Principal, case_id: DisruptionCaseId, things: Collection[Mention]
+    ) -> None:
+        """A person says what the report is about. What it named and was found stays, what could
+        not be found is replaced; then the case is worked out again from the start."""
+        tenant = by.tenant_id
+        case = await self._s.cases.get(tenant, case_id)
+        found = await self._s.situations.resolve(tenant, {*case.mentions, *things})
+        wrong = [not_found(m, found[m]) for m in sorted(things) if found[m].node is None]
+        if wrong:
+            raise BusinessRuleError("; ".join(wrong))
+        known = [m for m, resolution in found.items() if resolution.node is not None]
+        await self._s.cases.name_affected(tenant, case_id, known, by=by.user_id)
+        await self.assess(tenant, case_id)
+        await self.investigate(tenant, case_id)
+        await self.plan(tenant, case_id, because=f"{by.name} said what is affected")
+        await self.explain(tenant, case_id)
+
     # ----------------------------------------------------------------- decide
 
     async def decide(self, tenant: TenantId, case_id: DisruptionCaseId) -> Step:
@@ -615,11 +637,15 @@ def _scenarios(situation: Situation) -> tuple[Scenario, ...]:
 def _impact(situation: Situation, baseline: Option) -> dict[str, Any]:
     """Always saved together: the page and the explanation read both."""
     attributions = attribute(situation.network, situation.disruption)
+    # "No order is late" is only true when it is known what the report is about.
+    unclear = not any(o.late_orders for _, o in baseline.outcomes) and not (
+        situation.named and situation.all_found
+    )
     return {
         "situation": situation_view(situation),
         "finding": finding_view(situation),  # for other cases to count with
         "impact": outcome_view(baseline.likely, attributions)
-        | {"expected_total": money(baseline.expected_total)},
+        | {"expected_total": money(baseline.expected_total), "unclear": unclear},
     }
 
 
@@ -694,21 +720,32 @@ def _facts(analysis: Mapping[str, Any]) -> list[ContextItem]:
         fact(f"Delayed: {', '.join(delayed)}.", "graph")
     if situation["stock_on_hold"]:
         fact(f"Stock on hold: {', '.join(situation['stock_on_hold'])}.", "graph")
-    if impact["late_orders"]:
+    worse = money_from(impact["expected_total"])
+    if impact["unclear"]:
+        text = "It is not known what this affects, so nobody can say yet which orders are late."
+    elif impact["late_orders"]:
         text = (
             f"If nobody acts, late orders: {impact['late_orders']} of {len(impact['orders'])}, "
-            f"expected cost {amount_text(money_from(impact['expected_total']))}."
+            f"expected cost {amount_text(worse)}."
+        )
+    elif worse.amount:
+        text = (
+            "As estimated, no order is late. It could last longer: the expected cost if nobody "
+            f"acts is {amount_text(worse)}."
         )
     else:
         text = "If nobody acts, no order is late."
     fact(text, "deduction")
     for order in [o for o in impact["orders"] if o["late_days"]][:5]:
-        why = (
-            f" It would be {_days(order['without_disruption'])} late anyway."
-            if order["without_disruption"]
-            else ""
-        )
-        fact(f"{order['label']} would be {_days(order['late_days'])} late.{why}", "deduction")
+        late, before = _days(order["late_days"]), order["without_disruption"]
+        if order["complete_at"] is None:  # the days are how far ahead was looked, not a date
+            text = f"{order['label']} would not be delivered, which counts as {late} late."
+            why = " That is so without this disruption too." if before == order["late_days"] else ""
+        else:
+            text, why = f"{order['label']} would be {late} late.", ""
+        if before and not why:
+            why = f" It would be {_days(before)} late anyway."
+        fact(text + why, "deduction")
     diagnosis = analysis["diagnosis"]
     first = diagnosis["hypotheses"][0]
     if diagnosis["verdict"] == "supported":
@@ -719,7 +756,12 @@ def _facts(analysis: Mapping[str, Any]) -> list[ContextItem]:
         )
     chosen = analysis.get("proposal")
     if chosen is None:
-        fact("No action is needed.", "planner")
+        fact(
+            "What to do can be worked out once somebody says what is affected."
+            if impact["unclear"]
+            else "No action is needed.",
+            "planner",
+        )
     else:
         # What costs money or cannot be taken back first; the full list stands next to the decision.
         actions = sorted(

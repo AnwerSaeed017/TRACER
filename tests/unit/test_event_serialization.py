@@ -39,7 +39,7 @@ def all_event_classes() -> list[type[DomainEvent]]:
 
 def test_every_event_declares_a_unique_namespaced_type() -> None:
     classes = all_event_classes()
-    assert len(classes) == 26  # update deliberately when an event type is added
+    assert len(classes) == 27  # update deliberately when an event type is added
     types = [cls.EVENT_TYPE for cls in classes]
     assert len(set(types)) == len(types)
     for cls in classes:

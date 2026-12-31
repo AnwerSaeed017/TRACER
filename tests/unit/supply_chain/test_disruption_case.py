@@ -6,6 +6,7 @@ import pytest
 from tests.support import T0
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
 from tracer.modules.supply_chain.domain.events import (
+    AffectedNamed,
     DisruptionDetected,
     DisruptionDismissed,
     DisruptionResolved,
@@ -19,6 +20,7 @@ from tracer.modules.supply_chain.domain.values import (
     CaseResolution,
     CaseStatus,
     DisruptionKind,
+    Mention,
     ResolutionOutcome,
 )
 from tracer.shared.clock import FrozenClock
@@ -102,6 +104,32 @@ class TestDetection:
     def test_affected_entities_must_have_the_right_id_types(self) -> None:
         with pytest.raises(InvalidValueError, match="supplier_ids"):
             AffectedEntities(supplier_ids=frozenset({SHIPMENT}))  # type: ignore[arg-type]
+
+
+class TestWhatAReportIsAbout:
+    def test_a_person_replaces_what_could_not_be_found(self, clock: FrozenClock) -> None:
+        case = detect(clock, mentions=[Mention("SHIPMENT", "SHIP-999")])
+        case.pull_events()
+        named = frozenset({Mention("SHIPMENT", "SHIP-501")})
+        case.name_affected(named, by=OPERATOR, clock=clock)
+        assert case.mentions == named
+        [event] = case.pull_events()
+        assert event == AffectedNamed(
+            tenant_id=TENANT, occurred_at=T0, case_id=case.id, things=named, named_by=OPERATOR
+        )
+        case.name_affected(named, by=OPERATOR, clock=clock)
+        assert case.pull_events() == ()
+
+    def test_nothing_is_no_answer_and_a_closed_case_stays_as_it_is(
+        self, clock: FrozenClock
+    ) -> None:
+        case = detect(clock)
+        case.pull_events()
+        with pytest.raises(BusinessRuleError, match="at least one"):
+            case.name_affected([], by=OPERATOR, clock=clock)
+        case.dismiss("false alarm", by=OPERATOR, clock=clock)
+        with pytest.raises(InvalidTransitionError):
+            case.name_affected([Mention("PORT", "KHI")], by=OPERATOR, clock=clock)
 
 
 class TestEvidenceAndImpact:

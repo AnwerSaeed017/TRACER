@@ -65,6 +65,7 @@ class Situation:
     broken: frozenset[Hold]  # what earlier plans promised and this disruption breaks
     keys: Mapping[str, str]  # node id -> the business key other systems know it by
     named: tuple[GraphNode, ...]  # what the report is about, resolved
+    all_found: bool  # False: the report also names something nobody could find
     parties: Mapping[str, Mapping[str, tuple[str, ...]]]  # type -> party -> its shipments here
     late: Mapping[str, bool]  # shipment -> late, for every shipment in the network
     assumptions: tuple[str, ...]
@@ -129,7 +130,10 @@ class Assembly:
         notes: Notes,
         now: datetime,
         as_of: datetime | None,
+        *,
+        all_found: bool,
     ) -> None:
+        self.all_found = all_found
         self.case, self.policy, self.policy_version = case, policy, policy_version
         self.named, self.hit, self.graph, self.held = named, hit, graph, held
         self.known, self.said_by = _joined(findings)
@@ -189,6 +193,7 @@ class Assembly:
             broken=broken,
             keys={str(n.id): key_of(n) for n in self.graph.nodes.values()},
             named=tuple(self.named.values()),
+            all_found=self.all_found,
             parties=self._parties(late),
             late=late,
             assumptions=tuple(self.notes.assumptions),

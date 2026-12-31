@@ -29,9 +29,11 @@ export type PageProps = { id: string | undefined; me: Me; open: OpenCases };
 const OpenDocument = createContext<(id: string, quote?: string) => void>(() => {});
 export const useOpenDocument = () => useContext(OpenDocument);
 
+/** Where a page may lead: to one thing by its id, or to the form for a new report. */
+const PLACE = /^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|report)$/i;
 const readRoute = () => {
-  const [page = "", id] = location.hash.replace(/^#\/?/, "").split("/");
-  return { page: (page in PAGES ? page : "cases") as keyof typeof PAGES, id: id || undefined };
+  const [page = "", id = ""] = location.hash.replace(/^#\/?/, "").split("/");
+  return { page: (page in PAGES ? page : "cases") as keyof typeof PAGES, id: PLACE.test(id) ? id : undefined };
 };
 
 export function App() {

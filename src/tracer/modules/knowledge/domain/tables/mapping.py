@@ -229,7 +229,7 @@ def _with_formats(
         habit = next((h.dates for h in habits if h.dates), None)
         order = Reading(habit) if habit else order
     if shown := decimal.example:
-        a, b = (f"{number(shown, w):f}" for w in (decimal.way, decimal.other))
+        a, b = (f"{number(shown, w).normalize():f}" for w in (decimal.way, decimal.other))
         questions.append(f"“{shown}” can be {a} or {b}: check the decimal sign.")
     if shown := order.example:
         a, b = (f"{moment(shown, w):%d %B %Y}" for w in (order.way, order.other))

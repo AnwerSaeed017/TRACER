@@ -1,7 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { call, type Attempt, type Case, type Me, type Plan } from "../api";
+import { call, type Attempt, type Case, type Me, type Node, type Plan } from "../api";
 import { count, money, moment, strategy, timeLeft, words } from "../format";
 import { useAction } from "../useApi";
+import { Affected, codeOf } from "./Affected";
 import { headline } from "./needs";
 
 type Props = { data: Case; me: Me; onChanged: (next: Case) => void };
@@ -21,6 +22,7 @@ export function Decision({ data, me, onChanged }: Props) {
   const { busy, error, run } = useAction();
   const post = (path: string, body: unknown = {}) =>
     void run(path, () => call<Case>("POST", `/cases/${data.id}/${path}`, body).then(onChanged));
+  const [affected, setAffected] = useState<Node[]>([]);
   const plan = data.plan;
   const mayPlan = me.role !== "viewer";
   const mayApprove = me.role === "approver" || me.role === "admin";
@@ -140,11 +142,42 @@ export function Decision({ data, me, onChanged }: Props) {
         <p className="hint">Use “Plan again” under the options, with new limits if needed.</p>
       </>
     );
+  } else if (data.needs === "affected") {
+    const some = (data.analysis.situation?.named.length ?? 0) > 0;
+    content = (
+      <>
+        <h2>Say what is affected</h2>
+        <p>
+          {some
+            ? "Not everything the report names is in your lists. What was found makes no order late, but the rest might."
+            : "The report names nothing that is in your lists, so nobody can say yet which orders it hits."}
+        </p>
+        {mayPlan ? (
+          <form
+            className="affected"
+            onSubmit={(event) => {
+              event.preventDefault();
+              post("affected", { things: affected.map((n) => ({ type: n.type, key: codeOf(n) })) });
+            }}
+          >
+            <Affected chosen={affected} onChange={setAffected} />
+            <button className="primary" disabled={busy !== null || affected.length === 0}>
+              {busy === "affected" ? "Working it out" : "Work out the impact"}
+            </button>
+          </form>
+        ) : (
+          <p className="hint">A planner or an approver can say it.</p>
+        )}
+      </>
+    );
   } else {
     content = (
       <>
         <h2>No action needed</h2>
-        <p>Nothing has to be moved, bought or announced. Close the case if you agree.</p>
+        <p>
+          Nothing has to be moved, bought or announced.{" "}
+          {mayApprove ? "Close the case if you agree." : "An approver can close the case."}
+        </p>
         {mayApprove && (
           <ReasonForm label="Close the case" ask="Note for the record" busy={busy !== null}
             onSend={(reason) => post("accept-impact", { reason })} />

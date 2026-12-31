@@ -20,16 +20,19 @@ export function NetworkPage({ id }: PageProps) {
   const found = useApi<{ items: Node[]; certainty: string | null }>(
     query || type ? `/graph/nodes?${params}` : null,
   );
+  // An exact code or name needs no second click.
+  const exact = found.data?.certainty === "resolved" ? found.data.items[0]?.id : undefined;
   const search = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setQuery(String(new FormData(event.currentTarget).get("q")).trim());
+    const asked = String(new FormData(event.currentTarget).get("q")).trim();
+    if (asked === query && !type && exact) location.hash = `#/network/${exact}`; // found before
+    setQuery(asked);
+    setType("");
   };
   const list = (kind: string) => {
     setQuery("");
     setType(kind);
   };
-  // An exact code or name needs no second click.
-  const exact = found.data?.certainty === "resolved" ? found.data.items[0]?.id : undefined;
   useEffect(() => {
     if (exact) location.hash = `#/network/${exact}`;
   }, [exact]);
@@ -44,7 +47,7 @@ export function NetworkPage({ id }: PageProps) {
         </form>
         <label>
           Or browse by type
-          <select value={type} onChange={(event) => setType(event.target.value)}>
+          <select value={type} onChange={(event) => list(event.target.value)}>
             <option value="">Choose a type</option>
             {kinds.map((t) => (
               <option key={t.key} value={t.key}>
@@ -305,9 +308,12 @@ function EdgeFacts({ edge, data }: { edge: Edge; data: Neighbourhood }) {
         <dt>Source</dt>
         <dd>
           {edge.evidence.map((id, i) => (
-            <button key={id} className="link" onClick={() => openDocument(id)}>
-              Open document{edge.evidence.length > 1 ? ` ${i + 1}` : ""}
-            </button>
+            <span key={id}>
+              {i > 0 && ", "}
+              <button className="link" onClick={() => openDocument(id)}>
+                Open document{edge.evidence.length > 1 ? ` ${i + 1}` : ""}
+              </button>
+            </span>
           ))}
         </dd>
       </dl>

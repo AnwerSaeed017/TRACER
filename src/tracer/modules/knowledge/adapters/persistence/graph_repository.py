@@ -246,7 +246,7 @@ class SqlAlchemyGraphNodeRepository:
                 GraphNodeRecord.type_key.in_(type_keys),
             )
             .group_by(GraphNodeAliasRecord.node_id)
-            .order_by(func.max(score).desc(), GraphNodeAliasRecord.node_id)
+            .order_by(func.max(score).desc(), func.min(alias), GraphNodeAliasRecord.node_id)
             .limit(limit)
         )
         return [(GraphNodeId(node_id), float(value)) for node_id, value in rows]

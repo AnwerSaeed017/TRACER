@@ -10,6 +10,7 @@ from tracer.modules.supply_chain.domain.values import (
     AffectedEntities,
     CaseResolution,
     CaseStatus,
+    Mention,
 )
 from tracer.platform.messaging.envelope import MessageContext
 from tracer.shared.clock import Clock
@@ -65,6 +66,20 @@ class DisruptionCases:
             await uow.cases.update(case)
             await uow.commit()
         return case
+
+    async def name_affected(
+        self,
+        tenant_id: TenantId,
+        case_id: DisruptionCaseId,
+        things: Collection[Mention],
+        *,
+        by: UserId,
+    ) -> None:
+        async with self._unit_of_work(MessageContext()) as uow:
+            case = await _require(uow, tenant_id, case_id)
+            case.name_affected(things, by=by, clock=self._clock)
+            await uow.cases.update(case)
+            await uow.commit()
 
     async def resolve(
         self,

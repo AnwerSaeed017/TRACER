@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import ClassVar
 
 from tracer.modules.supply_chain.domain.events import (
+    AffectedNamed,
     DisruptionDetected,
     DisruptionDismissed,
     DisruptionResolved,
@@ -191,6 +192,25 @@ class DisruptionCase(AggregateRoot):
                 occurred_at=clock.now(),
                 case_id=self._id,
                 evidence_id=evidence_id,
+            )
+        )
+
+    def name_affected(self, things: Iterable[Mention], *, by: UserId, clock: Clock) -> None:
+        """A person says what the report is about. It replaces what the report itself named."""
+        ensure_status(_NAME, self._status, "say what is affected by", OPEN_STATUSES)
+        named = frozenset(things)
+        if not named:
+            raise BusinessRuleError("name at least one thing that is affected")
+        if named == self._mentions:
+            return
+        self._mentions = named
+        self._record(
+            AffectedNamed(
+                tenant_id=self._tenant_id,
+                occurred_at=clock.now(),
+                case_id=self._id,
+                things=named,
+                named_by=by,
             )
         )
 

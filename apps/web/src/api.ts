@@ -1,7 +1,7 @@
 /** The API client and the shapes it returns (src/tracer/entrypoints/http/schemas). */
 
 export type Amount = { amount: string; currency: string };
-export type Need = "decision" | "attention" | "new_plan" | "closing" | "help" | "by_hand";
+export type Need = "decision" | "attention" | "new_plan" | "affected" | "closing" | "help" | "by_hand";
 
 export type CaseSummary = {
   id: string;
@@ -88,7 +88,8 @@ export type Analysis = {
     hit?: string[];
     names?: Record<string, string>;
   };
-  impact?: Outcome & { expected_total: Amount };
+  // unclear: the report names nothing (or not only things) that is known. Older cases do not say.
+  impact?: Outcome & { expected_total: Amount; unclear?: boolean };
   diagnosis?: {
     verdict: string;
     next_question: string | null;

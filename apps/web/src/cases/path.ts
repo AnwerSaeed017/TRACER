@@ -5,9 +5,31 @@ import { orderRows, type OrderRow } from "./scale";
  *  no longer serve it or the plan gives it up), new (only in the plan) or kept. */
 export type LinkState = "late" | "lost" | "new" | "kept";
 export type Link = { source: string; order: string; state: LinkState; goods: string };
-/** ``parts``: what goes into something made here, and from where. */
-export type Source = { id: string; label: string; hit: boolean; parts: string[] };
+/** ``parts``: what goes into something made here, and from where; ``instead``: where the plan gets it now. */
+export type Source = { id: string; label: string; hit: boolean; parts: string[]; instead: string[] };
 export type Path = { sources: Source[]; orders: OrderRow[]; links: Link[]; hidden: number };
+
+/** What goes into each thing that is made here. */
+function partsOf(flows: Flow[]): Map<string, Flow[]> {
+  const makers = new Set(flows.filter((f) => f[2] === "production").map((f) => f[3]));
+  const parts = new Map<string, Flow[]>();
+  for (const flow of flows) {
+    if (!makers.has(flow[0])) continue;
+    const known = parts.get(flow[0]);
+    if (known) known.push(flow);
+    else parts.set(flow[0], [flow]);
+  }
+  return parts;
+}
+
+/** What is made here is hit when one of its components is, through any number of steps. */
+function spread(hit: Set<string>, parts: Map<string, Flow[]>): Set<string> {
+  for (let before = -1; before !== hit.size; ) {
+    before = hit.size;
+    for (const [made, needs] of parts) if (needs.some((f) => hit.has(f[3]))) hit.add(made);
+  }
+  return hit;
+}
 
 /** How goods reach the orders that are hit: as intended, and with the option shown. */
 export function supplyPath(analysis: Analysis, option: Option | null, most = 9): Path | null {
@@ -19,17 +41,18 @@ export function supplyPath(analysis: Analysis, option: Option | null, most = 9):
   const shown = (option ?? asIs)?.flows ?? intended;
   const acts = option !== null && option.strategy !== "do_nothing";
 
-  // What is made here is hit when one of its components is, through any number of steps.
-  const parts = new Map<string, Flow[]>();
-  const makers = new Set(shown.filter((f) => f[2] === "production").map((f) => f[3]));
+  const parts = partsOf(shown);
+  const intendedParts = partsOf(intended);
   // A production that only the plan starts has no number yet: it goes by its product.
   const extra = new Set(shown.filter((f) => f[2] === "production" && f[3] === f[1]).map((f) => f[3]));
-  for (const flow of shown)
-    if (makers.has(flow[0])) parts.set(flow[0], [...(parts.get(flow[0]) ?? []), flow]);
-  for (let before = -1; before !== hit.size; ) {
-    before = hit.size;
-    for (const [made, needs] of parts) if (needs.some((f) => hit.has(f[3]))) hit.add(made);
-  }
+  spread(hit, parts);
+  // What the plan rescues was hit all the same: the line from the cause stays.
+  const struck = spread(new Set(hit), intendedParts);
+  const instead = (id: string) => {
+    const usual = new Set((intendedParts.get(id) ?? []).map((f) => f[3]));
+    const now = (parts.get(id) ?? []).map((f) => f[3]);
+    return acts && usual.size > 0 ? [...new Set(now)].filter((s) => !usual.has(s)).map(label) : [];
+  };
   const label = (id: string) => (extra.has(id) ? `Making ${names[id]}` : (names[id] ?? "A source"));
 
   const together = (flows: Flow[]) => {
@@ -74,8 +97,9 @@ export function supplyPath(analysis: Analysis, option: Option | null, most = 9):
     .map((id) => ({
       id,
       label: label(id),
-      hit: hit.has(id),
+      hit: struck.has(id),
       parts: (parts.get(id) ?? []).map((f) => `${f[4]} x ${names[f[1]] ?? "goods"} from ${label(f[3])}`),
+      instead: instead(id),
     }))
     .sort((a, b) => middle(a.id) - middle(b.id) || a.label.localeCompare(b.label));
   return { sources, orders, links: kept, hidden: concerned.length - orders.length };

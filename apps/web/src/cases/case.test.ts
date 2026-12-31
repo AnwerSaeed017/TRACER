@@ -35,7 +35,7 @@ describe("the way goods take", () => {
   it("shows what is late if nobody acts, and leaves out who is not concerned", () => {
     const path = supplyPath(analysis, null)!;
     expect(path.links).toEqual([{ source: "ship", order: "A", state: "late", goods: "5 x pump" }]);
-    expect(path.sources).toEqual([{ id: "ship", label: "SHIP", hit: true, parts: [] }]);
+    expect(path.sources).toEqual([{ id: "ship", label: "SHIP", hit: true, parts: [], instead: [] }]);
   });
 
   it("shows what the plan replaces, and with what", () => {
@@ -53,12 +53,17 @@ describe("the way goods take", () => {
       options: { items: [option("do_nothing", made, order("A", 5))] },
     } as unknown as Analysis;
     expect(supplyPath(factory, null)!.sources).toEqual([
-      { id: "MO1", label: "MO/1", hit: true, parts: ["10 x seal from SHIP"] },
+      { id: "MO1", label: "MO/1", hit: true, parts: ["10 x seal from SHIP"], instead: [] },
     ]);
     const plan = supplyPath(factory, option("balanced", more, order("A", 0)))!;
     expect(plan.sources.find((s) => s.id === "pump")).toEqual(
-      { id: "pump", label: "Making pump", hit: false, parts: ["10 x seal from LOT"] },
+      { id: "pump", label: "Making pump", hit: false, parts: ["10 x seal from LOT"], instead: [] },
     ); // prettier-ignore
+    const bought: Flow[] = [made[0]!, ["MO1", "seal", "offer", "other", "10"]];
+    const rescued = supplyPath(factory, option("balanced", bought, order("A", 0)))!;
+    expect(rescued.sources).toEqual([
+      { id: "MO1", label: "MO/1", hit: true, parts: ["10 x seal from Supplier"], instead: ["Supplier"] },
+    ]);
   });
 
   it("says how many orders it leaves out, and is absent for cases without the data", () => {

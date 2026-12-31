@@ -65,6 +65,7 @@ export function SupplyPath({ analysis, option }: { analysis: Analysis; option: O
             {sources.map((s) => (
               <button key={s.id} className={s.hit ? "hit" : undefined} {...press(s.id)}>
                 {s.label}
+                {s.instead.length > 0 && <small>now with {s.instead.join(", ")}</small>}
               </button>
             ))}
           </div>

@@ -77,7 +77,7 @@ export function Options({ data, me, shown, onShow, onChanged }: Props) {
               </th>
               <td data-label="Spend now">
                 {money(o.spend)}
-                {saved(o) > 0 && <small>{money(o.saved!)} less to pay for what it cancels</small>}
+                {saved(o) > 0 && <small className="saved">{money(o.saved!)} less to pay for what it cancels</small>}
               </td>
               <td data-label="Late orders">
                 {o.likely.late_orders}

@@ -96,14 +96,14 @@ kbd { margin-left: 10px; font: inherit; font-size: 11px; color: #a9c2ce; }
 .network { display: grid; grid-template-columns: 280px minmax(0, 1fr); align-items: start; }
 .cases > aside, .network > aside { padding: 20px; }
 .network > aside { display: grid; gap: 14px; }
-.sheet { background: var(--paper); padding: 28px 32px 48px; min-height: calc(100vh - 50px); display: grid; gap: 30px; align-content: start; }
+.sheet { background: var(--paper); padding: 28px 32px 48px; min-height: calc(100vh - 50px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 30px; align-content: start; }
 .sheet > h1 + .lead { margin-top: -20px; }
 .sheet > .track-line + h1 { margin-top: -6px; }
 .lead { font-size: 15px; max-width: 68ch; }
 .cases > .sheet:last-child { grid-column: 2 / -1; }
 .back { display: block; padding: 0 12px 12px; }
 .sheet.page { max-width: 980px; margin-inline: auto; }
-.sheet section { display: grid; gap: 10px; }
+.sheet section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .empty { padding: 60px 32px; max-width: 60ch; display: grid; gap: 12px; }
 .prose { max-width: 72ch; white-space: pre-line; }
 .facts-list { padding-left: 18px; max-width: 78ch; display: grid; gap: 5px; }
@@ -156,7 +156,7 @@ i.plan { background: var(--plan); }
 .unread li p, .report blockquote p { white-space: pre-line; max-width: 72ch; max-height: 9lh; overflow: auto; overflow-wrap: anywhere; }
 .report blockquote { padding: 14px 16px; background: var(--land); display: grid; gap: 6px; }
 .examples { display: grid; gap: 12px; margin-top: 26px; }
-.examples ul { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; }
+.examples ul { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
 .examples li { display: grid; }
 .examples button { height: auto; min-height: 0; padding: 14px 16px; display: grid; gap: 4px; align-content: start; text-align: left; white-space: normal; background: var(--paper); border-color: var(--line); }
 .examples button:hover:enabled { border-color: var(--ink); }
@@ -210,7 +210,7 @@ i.plan { background: var(--plan); }
 .path .column button:hover { border-color: var(--ink-2); }
 .path .column button[aria-pressed="true"] { border-color: var(--ink); background: var(--land); }
 .path .column button.hit { border-left: 4px solid var(--late); }
-.path .column small { display: block; font-size: 11px; color: var(--ink-2); }
+.path .column small { display: block; font-size: 11px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .path .column small.late::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--late); }
 .reading { margin-top: 10px; min-height: 22px; font-size: 13px; }
 
@@ -260,8 +260,10 @@ i.plan { background: var(--plan); }
 .options td, .options thead th:not(:first-child) { text-align: right; white-space: nowrap; }
 .options tbody th { padding-left: 8px; }
 .options td small { display: block; font-size: 12px; color: var(--late); white-space: normal; }
+.options td small.saved { color: var(--ink-2); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.options .chart { width: 26%; min-width: 150px; padding-right: 0; text-align: left; }
+.options .chart { width: 24%; min-width: 112px; padding-right: 0; text-align: left; }
+.options thead th.chart { white-space: normal; }
 .range { position: relative; display: block; height: 20px; }
 .range i { position: absolute; top: 4px; height: 12px; }
 .range i.late { border-left: 2px solid var(--paper); border-radius: 0 3px 3px 0; }

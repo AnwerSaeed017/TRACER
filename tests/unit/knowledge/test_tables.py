@@ -332,3 +332,13 @@ def test_lakhs_in_a_whole_file() -> None:
     read_as = translate(TABLES["sales_orders"], found.mapping, file, zone=KARACHI, counted_in={})
     [first, *_] = [e for e in read_as.entities if e.type_key == "CUSTOMER_ORDER"]
     assert first.attributes["late_penalty_per_day"] == {"amount": "420000", "currency": "PKR"}
+
+
+def test_a_column_named_by_hand_tells_how_its_numbers_are_written() -> None:
+    """Nobody could guess “ZZ_F07”, so nothing was known of its numbers when it was proposed."""
+    file = TableFile(("Material", "Werk", "ZZ_F07"), (("A", "1", "1.250"), ("B", "1", "30,5")), 2)
+    by_hand = TableMapping(columns={"product": "Material", "site": "Werk", "quantity": "ZZ_F07"})
+    assert by_hand.settled(TABLES["stock"], file.columns, file.lines).decimal == ","
+    # Nothing in the values says it: a person is asked, as before.
+    open_question = by_hand.settled(TABLES["stock"], file.columns, file.lines[:1])
+    assert open_question.decimal is None

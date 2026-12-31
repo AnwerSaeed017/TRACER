@@ -133,7 +133,7 @@ export function FileCheck(props: Props) {
             <label>
               Numbers are written
               <select value={mapping.decimal ?? ""} onChange={(e) => change({ decimal: (e.target.value || null) as Mapping["decimal"] })}>
-                <option value="">either way, it makes no difference here</option>
+                <option value="">as the values show</option>
                 <option value=".">1,250.50</option>
                 <option value=",">1.250,50</option>
               </select>
@@ -143,7 +143,7 @@ export function FileCheck(props: Props) {
             <label>
               Dates are written
               <select value={mapping.dates ?? ""} onChange={(e) => change({ dates: (e.target.value || null) as Mapping["dates"] })}>
-                <option value="">either way, it makes no difference here</option>
+                <option value="">as the values show</option>
                 <option value="DMY">day, month, year</option>
                 <option value="MDY">month, day, year</option>
                 <option value="YMD">year, month, day</option>

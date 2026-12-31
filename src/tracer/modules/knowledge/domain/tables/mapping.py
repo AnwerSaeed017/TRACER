@@ -6,8 +6,8 @@ the names of the columns and from what is in them, confirmed by a person, and sa
 """
 
 import re
-from collections.abc import Collection, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 from itertools import islice, product
 from math import prod
@@ -108,6 +108,27 @@ class TableMapping:
             if f.choices is not None and (wrong := set(self.statuses.values()) - f.choices.keys()):
                 found.append(f"“{min(wrong)}” is not a status of “{table.label}”")
         return found
+
+    def settled(
+        self, table: Table, columns: Sequence[str], lines: Sequence[Sequence[Cell]]
+    ) -> "TableMapping":
+        """With the way of writing the values themselves leave no doubt about. What was said
+        already stays; what they leave open stays open."""
+
+        def way(reads: Collection[Reads], of: Callable[[Iterable[Cell]], Reading]) -> str | None:
+            places = [
+                columns.index(column)
+                for name, column in self.columns.items()
+                if (f := table.field(name)) and f.reads in reads and column in columns
+            ]
+            found = of(line[i] for line in lines for i in places if i < len(line))
+            return None if found.example else found.way
+
+        return replace(
+            self,
+            decimal=self.decimal or way(_NUMBERS, decimal_of),
+            dates=self.dates or way({Reads.DATE}, order_of),
+        )
 
     def unit_of(self, word: str) -> str | None:
         return self.units.get(word) or _UNIT_OF.get(folded(word))

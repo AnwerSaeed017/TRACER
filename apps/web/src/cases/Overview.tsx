@@ -1,6 +1,7 @@
 import { useState } from "react";
-import type { Amount, CasePage, CaseSummary, Me, UnreadEmail } from "../api";
+import type { Amount, CasePage, CaseSummary, Me, Table, UnreadEmail } from "../api";
 import type { OpenCases } from "../App";
+import { stillNeeded } from "../data/mapping";
 import { count, day, money, moment, timeLeft, words } from "../format";
 import { useApi } from "../useApi";
 import { Examples } from "./Examples";
@@ -16,6 +17,9 @@ export function Overview(props: { me: Me; open: OpenCases; onReport: (email?: Un
   const page = show === "open" ? props.open : closed;
   const cases = page.data && (show === "open" ? byUrgency(page.data.items) : page.data.items);
   const waiting = props.open.data?.items.filter((c) => c.needs).length;
+  // A company that has just begun: without its lists no plan can be made.
+  const tables = useApi<Table[]>(props.open.data?.items.length === 0 ? "/tables" : null);
+  const needed = stillNeeded(tables.data ?? []);
   const working = (props.open.data?.items.length ?? 0) - (waiting ?? 0);
 
   return (
@@ -41,6 +45,12 @@ export function Overview(props: { me: Me; open: OpenCases; onReport: (email?: Un
           </button>
         )}
       </header>
+      {needed.length > 0 && (
+        <p className="note">
+          Plans need your {needed.map((t) => t.label.toLowerCase()).join(", ")}.{" "}
+          <a href="#/data">Bring your lists</a>
+        </p>
+      )}
       {props.me.role !== "viewer" && (
         <UnreadEmails emails={unread.data ?? []} onReport={props.onReport} onChanged={unread.reload} />
       )}

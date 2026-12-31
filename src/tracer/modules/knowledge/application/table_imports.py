@@ -177,6 +177,7 @@ class TableImports:
         evidence: EvidenceId,
         by: str,
     ) -> tuple[ImportReport, Translation]:
+        mapping = mapping.settled(table_of(table), file.columns, file.lines)
         translation = await self._translate(tenant_id, file, source_system, table, mapping, zone)
         report = await self._import(
             tenant_id, source_system, table_of(table), translation, evidence
@@ -273,6 +274,7 @@ class TableImports:
         zone: ZoneInfo,
     ) -> Translation:
         kind = table_of(table)
+        mapping = mapping.settled(kind, file.columns, file.lines)
         codes = {
             (f.of, code)
             for f in kind.fields

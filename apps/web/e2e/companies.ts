@@ -27,8 +27,15 @@ export class Company {
   constructor(
     private readonly name: keyof typeof COMPANIES,
     private readonly browser: Browser,
+    tenant = COMPANIES[name]!,
   ) {
-    this.tenant = COMPANIES[name]!;
+    this.tenant = tenant;
+  }
+
+  /** A customer who has just signed: nothing is known about them. */
+  static created(name: string, browser: Browser): Company {
+    const said = operator("tracer", "tenant", "create", "--name", name, "--namespace", "own");
+    return new Company("newcomer", browser, /tenant (\S+) created/.exec(said)![1]);
   }
 
   async person(role: Role, name: string, options: Parameters<Browser["newContext"]>[0] = {}): Promise<Page> {

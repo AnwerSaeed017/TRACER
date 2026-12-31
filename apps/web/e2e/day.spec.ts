@@ -202,7 +202,7 @@ test("deciding on a phone", async ({ at }) => {
   await report(approver, "Port congestion", "Karachi port closed", ["PORT-KHI"], 7);
   await decision(approver).getByRole("button", { name: "Approve and carry out" }).tap();
   await carriedOut(approver);
-  for (const page of ["cases", "network", "learning", "rules", "system"]) {
+  for (const page of ["cases", "network", "data", "learning", "rules", "system"]) {
     await approver.goto(`/#/${page}`);
     await approver.waitForLoadState("networkidle");
     const wider = await approver.evaluate(() => document.documentElement.scrollWidth - innerWidth);

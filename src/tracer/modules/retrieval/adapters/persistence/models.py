@@ -9,9 +9,20 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from tracer.platform.database.base import Base
 
-# English stemming for natural language plus unstemmed tokens, so codes and other languages
-# still match exactly.
-SEARCH_VECTOR = "to_tsvector('english', text) || to_tsvector('simple', text)"
+# A code is written with a hyphen, a space or nothing between its letters and its number, and
+# PostgreSQL reads the "-0012" of SHIP-0012 as a negative number. So the text is indexed a second
+# time with its codes closed up (SHIP0012); ``store.closed_up`` does the same with a question.
+INSIDE_A_CODE = r"(\w)[-_/.]+(?=[0-9])"
+BEFORE_A_NUMBER = r"(\D) +(?=[0-9])"
+CLOSED_UP = (
+    f"regexp_replace(regexp_replace(text, '{INSIDE_A_CODE}', '\\1', 'g'), "
+    f"'{BEFORE_A_NUMBER}', '\\1', 'g')"
+)
+# English stemming for natural language plus unstemmed tokens, so other languages match exactly.
+SEARCH_VECTOR = (
+    "to_tsvector('english', text) || to_tsvector('simple', text) "
+    f"|| to_tsvector('simple', {CLOSED_UP})"
+)
 
 
 class PassageRecord(Base):

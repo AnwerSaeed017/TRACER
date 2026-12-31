@@ -140,7 +140,6 @@ class Production:
 type Consumer = Order | Production
 
 
-@dataclass
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Network:
     now: datetime

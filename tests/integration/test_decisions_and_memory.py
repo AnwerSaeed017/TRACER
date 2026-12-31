@@ -296,3 +296,17 @@ class TestSearch:
         # The case's own evidence always comes first, whatever the words say.
         assert await search("congestion", {invoice: 0, supplier: 2}) == [invoice, port, supplier]
         assert await search("'; DROP TABLE passages; --", {}) == []
+
+    @pytest.mark.parametrize("written", ["SHIP-0012", "SHIP 0012", "ship0012", "SHIP_0012"])
+    async def test_a_code_is_found_however_it_is_written(
+        self, sessions: Sessions, written: str
+    ) -> None:
+        store = SqlAlchemyPassageStore(sessions)
+        tenant, documents = TenantId.new(), [EvidenceId.new() for _ in range(30)]
+        for n, document in enumerate(documents):
+            text = f"Shipment SHIP-{n:04} is delayed by 12 days."
+            await store.save(
+                tenant, [Passage(document.value, document, 0, "mail", "Delay", text, T0)]
+            )
+        found = await store.by_words(tenant, f"Shipment {written} is delayed", 3)
+        assert found[0].document_id == documents[12]

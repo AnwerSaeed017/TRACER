@@ -6,12 +6,21 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tracer.modules.retrieval.adapters.persistence.models import PassageRecord
+from tracer.modules.retrieval.adapters.persistence.models import (
+    BEFORE_A_NUMBER,
+    INSIDE_A_CODE,
+    PassageRecord,
+)
 from tracer.modules.retrieval.domain.passages import Passage
 from tracer.shared.identifiers import EvidenceId, TenantId
 
 MAX_TERMS: Final = 40
 _TERM: Final = re.compile(r"[^\W_]+(?:-[^\W_]+)*")
+
+
+def closed_up(text: str) -> str:
+    """Codes as the index holds them: SHIP-0012 and SHIP 0012 are both SHIP0012."""
+    return re.sub(BEFORE_A_NUMBER, r"\1", re.sub(INSIDE_A_CODE, r"\1", text))
 
 
 class SqlAlchemyPassageStore:
@@ -46,7 +55,8 @@ class SqlAlchemyPassageStore:
 
     async def by_words(self, tenant_id: TenantId, query: str, limit: int) -> list[Passage]:
         # Any term may match (a question is not a phrase); more matches rank higher.
-        terms = list(dict.fromkeys(t.lower() for t in _TERM.findall(query)))[:MAX_TERMS]
+        words = [*_TERM.findall(closed_up(query)), *_TERM.findall(query)]
+        terms = list(dict.fromkeys(t.lower() for t in words))[:MAX_TERMS]
         if not terms:
             return []
         wanted = func.websearch_to_tsquery("english", " or ".join(f'"{t}"' for t in terms))

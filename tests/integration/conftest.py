@@ -26,8 +26,9 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from tests.support import ALEMBIC_INI, MIGRATIONS_DIR, T0, make_settings
-from tests.world import SIMULATOR_TOKEN, World
+from tests.world import SIMULATOR_TOKEN, Api, World
 from tracer.bootstrap.composition_root import build_container
+from tracer.entrypoints.http.app import create_app
 from tracer.entrypoints.simulator.app import create_simulator
 from tracer.platform.configuration.settings import ENV_FILE
 from tracer.platform.database.engine import create_engine, create_session_factory
@@ -115,7 +116,7 @@ async def migrated(alembic_config: Config, engine: AsyncEngine) -> None:
 
 # Every table the application writes. Each test that uses `sessions` starts from empty tables.
 APPLICATION_TABLES = (
-    "workflow_runs, workflow_steps, case_analyses, model_calls, data_imports, "
+    "workflow_runs, workflow_steps, case_analyses, model_calls, data_imports, table_mappings, "
     "execution_attempts, recovery_plans, supply_holds, episodes, passages, "
     "tenant_policies, api_tokens, tenants, "
     "outbox_events, processed_events, disruption_cases, inbox_messages, source_documents, "
@@ -135,9 +136,10 @@ async def sessions(engine: AsyncEngine, migrated: None) -> async_sessionmaker[As
 
 
 @pytest.fixture
-async def world(
+async def newcomer(
     sessions: async_sessionmaker[AsyncSession], test_database_url: str
 ) -> AsyncIterator[World]:
+    """A company that has just been created: nothing is known of it yet."""
     tenant = TenantId.new()
     client = httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=create_simulator(SIMULATOR_TOKEN)),
@@ -160,7 +162,29 @@ async def world(
         await container.ontology_registry.adopt_core(tenant, namespace="nwi", published_by="tests")
     await container.access.create_tenant("Northwind Industrial", tenant)
     work_for(tenant.value)  # from here on, every test sees the database as this tenant does
-    world = World(container, client, tenant)
-    await world.load_company()
-    yield world
+    yield World(container, client, tenant)
     await container.aclose()
+
+
+@pytest.fixture
+async def world(newcomer: World) -> World:
+    await newcomer.load_company()
+    return newcomer
+
+
+async def _over_http(world: World) -> AsyncIterator[Api]:
+    transport = httpx2.ASGITransport(app=create_app(world.container))
+    async with httpx2.AsyncClient(transport=transport, base_url="http://tracer") as client:
+        yield Api(world, client)
+
+
+@pytest.fixture
+async def api(world: World) -> AsyncIterator[Api]:
+    async for api in _over_http(world):
+        yield api
+
+
+@pytest.fixture
+async def new_api(newcomer: World) -> AsyncIterator[Api]:
+    async for api in _over_http(newcomer):
+        yield api

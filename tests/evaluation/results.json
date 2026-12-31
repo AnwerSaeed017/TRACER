@@ -1,5 +1,5 @@
 {
-  "measured_at": "2026-12-30T21:13:20+00:00",
+  "measured_at": "2026-12-31T02:58:00+00:00",
   "prompt_versions": {
     "read_signals": 2,
     "explain_case": 3
@@ -66,6 +66,11 @@
       "calls": 14,
       "tokens": 6915,
       "milliseconds_median": 890.5
+    },
+    "read_columns (openai/gpt-oss-120b)": {
+      "calls": 26,
+      "tokens": 45472,
+      "milliseconds_median": 968.5
     }
   },
   "reading_keywords": {
@@ -201,5 +206,309 @@
       "missing data: none"
     ],
     "planted_errors_the_judge_caught": "3 of 3"
+  },
+  "columns_words": {
+    "share_right": 1.0,
+    "share_wrong": 0.0,
+    "columns": 495,
+    "companies": {
+      "Pakistan": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Germany": {
+        "tables": "7 of 7",
+        "columns_right": 44,
+        "columns_wrong": 0,
+        "columns": 44
+      },
+      "Brazil": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Japan": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "United States": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Turkey": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Indonesia": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Egypt": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "China": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Morocco": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Mexico": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Poland": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      }
+    }
+  },
+  "columns_model": {
+    "share_right": 1.0,
+    "share_wrong": 0.0,
+    "columns": 495,
+    "companies": {
+      "Pakistan": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Germany": {
+        "tables": "7 of 7",
+        "columns_right": 44,
+        "columns_wrong": 0,
+        "columns": 44
+      },
+      "Brazil": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Japan": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "United States": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Turkey": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Indonesia": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Egypt": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "China": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Morocco": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Mexico": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Poland": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      }
+    }
+  },
+  "columns_words_held_out": {
+    "share_right": 0.709,
+    "share_wrong": 0.045,
+    "columns": 375,
+    "companies": {
+      "SAP, technical names": {
+        "tables": "5 of 5",
+        "columns_right": 25,
+        "columns_wrong": 3,
+        "columns": 28
+      },
+      "Odoo export": {
+        "tables": "5 of 6",
+        "columns_right": 24,
+        "columns_wrong": 3,
+        "columns": 33
+      },
+      "ERPNext export": {
+        "tables": "5 of 6",
+        "columns_right": 19,
+        "columns_wrong": 1,
+        "columns": 30
+      },
+      "Business Central": {
+        "tables": "5 of 6",
+        "columns_right": 33,
+        "columns_wrong": 0,
+        "columns": 35
+      },
+      "Italy": {
+        "tables": "7 of 7",
+        "columns_right": 38,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Netherlands": {
+        "tables": "7 of 7",
+        "columns_right": 39,
+        "columns_wrong": 2,
+        "columns": 41
+      },
+      "Russia, 1C": {
+        "tables": "5 of 6",
+        "columns_right": 34,
+        "columns_wrong": 0,
+        "columns": 37
+      },
+      "Spain": {
+        "tables": "7 of 7",
+        "columns_right": 31,
+        "columns_wrong": 4,
+        "columns": 41
+      },
+      "India, Tally": {
+        "tables": "4 of 5",
+        "columns_right": 21,
+        "columns_wrong": 4,
+        "columns": 27
+      },
+      "South Korea": {
+        "tables": "1 of 5",
+        "columns_right": 0,
+        "columns_wrong": 0,
+        "columns": 31
+      },
+      "Vietnam": {
+        "tables": "2 of 5",
+        "columns_right": 2,
+        "columns_wrong": 0,
+        "columns": 31
+      }
+    }
+  },
+  "columns_model_held_out": {
+    "share_right": 0.955,
+    "share_wrong": 0.029,
+    "columns": 375,
+    "companies": {
+      "SAP, technical names": {
+        "tables": "5 of 5",
+        "columns_right": 25,
+        "columns_wrong": 3,
+        "columns": 28
+      },
+      "Odoo export": {
+        "tables": "5 of 6",
+        "columns_right": 30,
+        "columns_wrong": 1,
+        "columns": 33
+      },
+      "ERPNext export": {
+        "tables": "6 of 6",
+        "columns_right": 29,
+        "columns_wrong": 1,
+        "columns": 30
+      },
+      "Business Central": {
+        "tables": "5 of 6",
+        "columns_right": 33,
+        "columns_wrong": 0,
+        "columns": 35
+      },
+      "Italy": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "Netherlands": {
+        "tables": "7 of 7",
+        "columns_right": 39,
+        "columns_wrong": 2,
+        "columns": 41
+      },
+      "Russia, 1C": {
+        "tables": "6 of 6",
+        "columns_right": 37,
+        "columns_wrong": 0,
+        "columns": 37
+      },
+      "Spain": {
+        "tables": "7 of 7",
+        "columns_right": 41,
+        "columns_wrong": 0,
+        "columns": 41
+      },
+      "India, Tally": {
+        "tables": "4 of 5",
+        "columns_right": 21,
+        "columns_wrong": 4,
+        "columns": 27
+      },
+      "South Korea": {
+        "tables": "5 of 5",
+        "columns_right": 31,
+        "columns_wrong": 0,
+        "columns": 31
+      },
+      "Vietnam": {
+        "tables": "5 of 5",
+        "columns_right": 31,
+        "columns_wrong": 0,
+        "columns": 31
+      }
+    }
   }
 }

@@ -34,3 +34,14 @@ EXPLAIN_SYSTEM: Final = (
     "If the cause is not established, say so. " + EVIDENCE_RULE
 )
 EXPLAIN_USER: Final = "{context}"
+
+COLUMNS_VERSION: Final = 1
+COLUMNS_SYSTEM: Final = (
+    "You help a company connect a table exported from its business system. You get the names of "
+    "its columns, in any language, and the kind of values each holds. Say which of the listed "
+    "tables it is, and which column is which field of that table. "
+    "Use each field and each column at most once. Leave a column out if no field means the same: "
+    "a missing answer costs a person one click, a wrong one costs a wrong import. A code and a "
+    "name of the same thing are different fields. " + EVIDENCE_RULE
+)
+COLUMNS_USER: Final = "Tables:\n\n{tables}\n\nColumns:\n{columns}"

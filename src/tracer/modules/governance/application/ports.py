@@ -39,6 +39,10 @@ class GovernanceStore(Protocol):
 
     async def token(self, digest: str) -> StoredToken | None: ...
 
+    async def tokens(self, tenant_id: TenantId, role: Role) -> list[StoredToken]:
+        """Those in use, oldest first."""
+        ...
+
     async def names(self, tenant_id: TenantId) -> dict[UserId, str]:
         """Everyone who ever had access, so past decisions can be shown with a name."""
         ...

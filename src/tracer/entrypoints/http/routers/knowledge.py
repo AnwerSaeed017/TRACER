@@ -174,7 +174,7 @@ async def document(document_id: UUID, container: ContainerDep, by: PrincipalDep)
 async def import_master_data(
     request: Request, container: ContainerDep, by: PrincipalDep
 ) -> ImportReportOut:
-    by.require(Role.ADMIN)
+    by.require(Role.CONNECTOR)
     content = await read_limited_body(request, MAX_IMPORT_BYTES)
     try:
         data = MasterDataIn.model_validate_json(content)

@@ -19,6 +19,7 @@ from tracer.shared.clock import Clock
 from tracer.shared.identifiers import TenantId
 
 MAX_TEXT_CHARACTERS: Final = 100_000
+_TEXTS: Final = {"application/json", "text/csv", "text/plain"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,8 +57,11 @@ class DocumentReader:
         if document.media_type == EMAIL_MEDIA_TYPE:
             email = self._parser.parse(document.content)
             title, text = email.subject or "Email", email.body_text
-        else:
+        elif document.media_type in _TEXTS:
             title, text = _json_text(document.content)
+        else:
+            title = f"File from {document.source_name}"
+            text = f"{len(document.content) / 1024:.0f} KB of {document.media_type}, not text."
         return DocumentText(
             document.id,
             document.channel.value,
@@ -99,6 +103,12 @@ class DocumentArchive:
             await uow.documents.add(document)
             await uow.commit()
         return document.id
+
+    async def read(self, tenant_id: TenantId, document_id: SourceDocumentId) -> bytes | None:
+        """The content of a stored file."""
+        async with self._unit_of_work(MessageContext()) as uow:
+            found = await uow.documents.get_many(tenant_id, [document_id])
+        return next((d.content for d in found if d.channel is Channel.IMPORT), None)
 
 
 def _json_text(content: bytes) -> tuple[str, str]:

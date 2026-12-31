@@ -22,6 +22,7 @@ class MeOut(BaseModel):
     name: str
     role: str
     tenant: str
+    time_zone: str  # whose days all dates are
     demo: bool  # the web app offers example disruptions
 
 
@@ -41,12 +42,15 @@ class OperationsOut(BaseModel):
 
 @router.get("/me", summary="The caller, as the token says")
 async def me(container: ContainerDep, by: PrincipalDep) -> MeOut:
-    tenant = await container.access.tenant(by.tenant_id)
+    tenant, version = await asyncio.gather(
+        container.access.tenant(by.tenant_id), container.access.policy(by.tenant_id)
+    )
     return MeOut(
         user_id=by.user_id.value,
         name=by.name,
         role=by.role.value,
         tenant=tenant.name,
+        time_zone=version.policy.time_zone,
         demo=by.tenant_id.value == container.settings.demo_tenant,
     )
 

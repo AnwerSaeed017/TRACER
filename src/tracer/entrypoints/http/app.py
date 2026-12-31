@@ -22,6 +22,7 @@ from tracer.entrypoints.http.routers import (
     knowledge,
     operations,
     sign_in,
+    tables,
     webhooks,
 )
 from tracer.entrypoints.http.web_app import WebApp
@@ -61,6 +62,7 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(cases.router)
     app.include_router(knowledge.router)
     app.include_router(operations.router)
+    app.include_router(tables.router)
     if container.settings.web_dir.is_dir():  # last: it answers every path nobody else does
         app.mount("/", WebApp(directory=container.settings.web_dir, html=True))
     return app

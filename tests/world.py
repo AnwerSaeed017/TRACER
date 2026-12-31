@@ -108,3 +108,27 @@ class World:
 
     async def operations(self) -> list[tuple[str, bool]]:
         return [(o["operation"], o["reversed"]) for o in await self.simulator("GET", "/operations")]
+
+
+class Api:
+    """The app over HTTP, called as one person at a time."""
+
+    def __init__(self, world: World, client: httpx2.AsyncClient) -> None:
+        self.world = world
+        self._client = client
+        self._tokens: dict[tuple[str, str], str] = {}
+
+    async def token(self, role: Role, name: str, tenant: TenantId | None = None) -> str:
+        return await self.world.container.access.issue_token(
+            tenant or self.world.tenant, name=name, role=role
+        )
+
+    async def call(
+        self, who: str | None, method: str, path: str, *, expect: int = 200, **options: Any
+    ) -> Any:
+        headers = options.pop("headers", {})
+        if who is not None:
+            headers["Authorization"] = f"Bearer {who}"
+        response = await self._client.request(method, path, headers=headers, **options)
+        assert response.status_code == expect, response.text
+        return response.json() if response.content else None

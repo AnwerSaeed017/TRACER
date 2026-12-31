@@ -84,6 +84,8 @@ class Gone:
 
     entities: tuple[End, ...] = ()
     facts: tuple[AssertionId, ...] = ()
+    sources: frozenset[End] = frozenset()  # the things these facts were about
+    of: int = 0  # how many things of this kind are known and not over
 
 
 @dataclass(slots=True)
@@ -135,14 +137,14 @@ class MasterDataImport:
         None: this says nothing that gets old, such as a list of suppliers."""
         report, started = ImportReport(), self._clock.now()
         gone = await self.gone(tenant_id, source_system, entities, relations, complete)
-        nodes = await self._known(
+        nodes = await self.known(
             tenant_id,
             source_system,
             {end for r in relations for end in (r.source, r.target)} | set(gone.entities),
         )
         await self._describe(tenant_id, source_system, entities, nodes, report)
         await self._state(tenant_id, source_system, relations, nodes, evidence, report)
-        report.ended = len(gone.entities) or len(gone.facts)
+        report.ended = len(gone.entities) or len(gone.sources)
         await self._end(tenant_id, source_system, gone, nodes, evidence)
         if freshness_of is not None:
             await self._log.completed(tenant_id, freshness_of or source_system, started)
@@ -163,19 +165,24 @@ class MasterDataImport:
         stated = {(r.type_key, r.source, r.target[1]) for r in relations if not r.removed}
         over: list[End] = []
         facts: list[AssertionId] = []
+        sources: set[End] = set()
+        current: set[End] = set()
         for part in complete:
             for fact, relation, source, target in await self._ledger.stated_by(
                 tenant_id, source_system, part.type_key, part.relations
             ):
                 start = (part.type_key, source)
+                current.add(start)
                 if (part.everything or start in named) and (relation, start, target) not in stated:
                     facts.append(fact)
+                    if start not in named:
+                        sources.add(start)
             if part.everything and part.type_key in _ENDED:
                 known = await self._registry.known_to(tenant_id, source_system, part.type_key)
                 missing = [(part.type_key, k) for k in known if (part.type_key, k) not in named]
-                nodes = await self._known(tenant_id, source_system, missing)
+                nodes = await self.known(tenant_id, source_system, missing)
                 over += [e for e in missing if nodes[e].properties.get("status") not in _OVER]
-        return Gone(tuple(over), tuple(facts))
+        return Gone(tuple(over), tuple(facts), frozenset(sources), len(current))
 
     async def _describe(
         self,
@@ -290,7 +297,7 @@ class MasterDataImport:
             evidence=[Evidence(evidence)],
         )
 
-    async def _known(
+    async def known(
         self, tenant_id: TenantId, system: str, wanted: Collection[End]
     ) -> dict[End, GraphNode]:
         """What earlier imports of this system brought."""

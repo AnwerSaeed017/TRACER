@@ -156,7 +156,13 @@ export type Case = CaseSummary & {
   analysis: Analysis;
 };
 
-export type Me = { name: string; role: "viewer" | "planner" | "approver" | "admin"; tenant: string; demo: boolean };
+export type Me = {
+  name: string;
+  role: "viewer" | "planner" | "approver" | "admin" | "connector";
+  tenant: string;
+  time_zone: string;
+  demo: boolean;
+};
 
 export type Node = { id: string; type: string; label: string; keys: string[] };
 export type Edge = {
@@ -196,6 +202,8 @@ export type Policy = {
   changed_by: string | null;
   settings: {
     currency: string;
+    time_zone: string;
+    exchange_rates: Record<string, string>; // one unit of it in the currency above
     scenarios: [string, number, number][];
     assumed_delay_days: Record<string, number>;
     default_penalty_per_day: string;
@@ -205,6 +213,69 @@ export type Policy = {
     plan_valid_hours: number;
   };
 };
+/** A table a business system can export, and what is known of it. */
+export type Table = {
+  key: string;
+  label: string;
+  gives: string;
+  needed: boolean;
+  fields: Field[];
+  known: number;
+  as_of: string | null; // of what changes daily
+  mappings: { source_system: string; version: number; saved_at: string; saved_by: string }[];
+};
+export type Field = {
+  name: string;
+  label: string;
+  reads: "code" | "text" | "quantity" | "money" | "days" | "date" | "unit" | "currency" | "status";
+  required: boolean;
+  gives: string;
+  choices: Record<string, string> | null;
+  known: number | null; // how many entries have it; null: not counted
+};
+export type Mapping = {
+  columns: Record<string, string>; // field -> column
+  constants: Record<string, string>; // field -> the same on every line
+  units: Record<string, string>;
+  statuses: Record<string, string>;
+  decimal: "." | "," | null; // null: the file does not say
+  dates: "DMY" | "MDY" | "YMD" | null;
+  repeats: boolean;
+  complete: boolean;
+};
+export type Look = {
+  file_id: string;
+  lines: number;
+  columns: { name: string; examples: string[] }[];
+  table: string;
+  mapping: Mapping;
+  questions: string[];
+};
+export type LinesRead = {
+  lines: number;
+  used: number;
+  problem_count: number;
+  problems: { line: number; text: string; left_out: boolean }[];
+  unknown_words: { unit?: string[]; status?: string[] };
+  sample: Record<string, string>[];
+};
+export type Preview = {
+  read: LinesRead;
+  new: Record<string, number>;
+  unnamed: Record<string, string[]>;
+  ends: number;
+  of: number;
+};
+export type ImportReport = {
+  created: number;
+  updated: number;
+  unchanged: number;
+  rejected: number;
+  ended: number;
+  problems: string[];
+};
+export type Connection = { id: string; name: string; expires_at: string };
+
 export type Insights = {
   plans_finished: number;
   plans_carried_out: number;
@@ -260,9 +331,9 @@ export class ApiError extends Error {
 }
 
 export async function call<T>(
-  method: "GET" | "POST" | "PATCH",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   path: string,
-  body?: unknown,
+  body?: unknown, // a file is sent as it is
   headers: Record<string, string> = {},
 ): Promise<T> {
   let response: Response;
@@ -271,15 +342,15 @@ export async function call<T>(
       method,
       headers: {
         ...(session.token() && { Authorization: `Bearer ${session.token()}` }),
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(body === undefined || body instanceof Blob ? {} : { "Content-Type": "application/json" }),
         ...headers,
       },
-      body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+      body: body === undefined || body instanceof Blob || typeof body === "string" ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, "The server cannot be reached. Check the connection and try again.");
   }
-  if (response.ok) return (await response.json()) as T;
+  if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T;
   if (response.status === 401 && session.token()) session.end();
   const problem = (await response.json().catch(() => null)) as {
     detail?: string;

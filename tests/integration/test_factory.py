@@ -6,12 +6,14 @@ database, with purchases in boxes, stock in pounds and a purchase that can still
     whole boxes only.
 """
 
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
 import pytest
 
 from tests.world import World
+from tracer.modules.governance.domain.access import Role
 from tracer.modules.knowledge.application.master_data import EntityRow, RelationRow
 
 pytestmark = pytest.mark.integration
@@ -179,3 +181,34 @@ async def test_a_unit_nobody_can_convert_is_a_gap_and_never_added_up(world: Worl
     await world.load(entities, relations)
     analysis = await world.analysis(await world.email(*LATE_MOTORS))
     assert any("BOX" in gap and "MOTOR" in gap for gap in analysis["situation"]["gaps"])
+
+
+async def test_a_production_order_without_components_needs_what_its_recipe_says(
+    world: World,
+) -> None:
+    """A list of production orders rarely names components; the recipe does."""
+    entities, relations = factory(world)
+    relations = [r for r in relations if r.source[1] != "MO-1" or r.type_key != "REQUIRES"]
+    await world.load(entities, relations)
+    analysis = await world.analysis(await world.email(*LATE_MOTORS))
+    [order] = [o for o in analysis["impact"]["orders"] if o["label"] == "ORD-FAN"]
+    assert order["late_days"] == 11
+    assert "MO-1 needs what the recipe says" in analysis["situation"]["assumptions"]
+
+
+async def test_dates_are_told_in_the_companys_own_time_zone(world: World) -> None:
+    """What is due at 20:00 in Greenwich is due the next day in Karachi."""
+    entities, relations = factory(world)
+    admin = replace(world.planner, role=Role.ADMIN)
+    await world.container.access.change_policy(admin, {"time_zone": "Asia/Karachi"})
+    late = world.container.clock.now().replace(hour=20, minute=0) + timedelta(days=5)
+    entities = [
+        replace(e, attributes={**e.attributes, "planned_arrival": late.isoformat()})
+        if e.key == "SHIP-M" else e
+        for e in entities
+    ]  # fmt: skip
+    await world.load(entities, relations)
+    analysis = await world.analysis(await world.email(*LATE_MOTORS))
+    # 14 days late, three days of work, and past midnight there.
+    told = f"{late + timedelta(days=14 + 3 + 1):%d %b}"
+    assert f"MO-1 is ready {told}" in str(analysis["impact"])

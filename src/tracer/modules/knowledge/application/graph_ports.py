@@ -199,6 +199,10 @@ class AssertionRepository(Protocol):
         None means every relation. Runs under a statement timeout."""
         ...
 
+    async def count_by_relation(self, tenant_id: TenantId) -> dict[tuple[str, str], int]:
+        """How many things of a type have this relation now: (type, relation) -> things."""
+        ...
+
     async def history(self, assertion: Assertion, *, limit: int) -> list[Assertion]:
         """Every recorded version of the same fact, newest belief first."""
         ...

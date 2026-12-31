@@ -212,7 +212,8 @@ def _oldest(
         for n in graph.of_type("INVENTORY_LOT", "SHIPMENT", "CUSTOMER_ORDER")
         for i in n.identifiers
     }
-    known = {s: imported[s] for s in sorted(systems) if s in imported}
+    # One export of a system can be younger than another: "sap/stock" and "sap/sales_orders".
+    known = {s: at for s, at in sorted(imported.items()) if s.partition("/")[0] in systems}
     for system, as_of in known.items():
         if now - as_of > fresh_for:
             hours = (now - as_of) // timedelta(hours=1)

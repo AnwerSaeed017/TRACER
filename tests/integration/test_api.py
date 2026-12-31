@@ -2,23 +2,19 @@
 do what, and that one tenant never sees another's data."""
 
 import json
-from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-import httpx2
 import pytest
 
 from tests.emails import raw_email
-from tests.world import World
+from tests.world import Api
 from tracer.entrypoints.demo.company import SOURCE_SYSTEM
-from tracer.entrypoints.http.app import create_app
 from tracer.modules.governance.domain.access import Role
 from tracer.modules.ingestion.application.email_intake import InboundEmail
 from tracer.platform.messaging.envelope import MessageContext
-from tracer.shared.identifiers import TenantId
 
 pytestmark = pytest.mark.integration
 
@@ -27,37 +23,6 @@ CONGESTION = {
     "summary": "Labour strike at Karachi port, vessels wait about 7 days",
     "references": {"ports": ["PORT-KHI"]},
 }
-
-
-class Api:
-    """The app over HTTP, called as one person at a time."""
-
-    def __init__(self, world: World, client: httpx2.AsyncClient) -> None:
-        self.world = world
-        self._client = client
-        self._tokens: dict[tuple[str, str], str] = {}
-
-    async def token(self, role: Role, name: str, tenant: TenantId | None = None) -> str:
-        return await self.world.container.access.issue_token(
-            tenant or self.world.tenant, name=name, role=role
-        )
-
-    async def call(
-        self, who: str | None, method: str, path: str, *, expect: int = 200, **options: Any
-    ) -> Any:
-        headers = options.pop("headers", {})
-        if who is not None:
-            headers["Authorization"] = f"Bearer {who}"
-        response = await self._client.request(method, path, headers=headers, **options)
-        assert response.status_code == expect, response.text
-        return response.json()
-
-
-@pytest.fixture
-async def api(world: World) -> AsyncIterator[Api]:
-    transport = httpx2.ASGITransport(app=create_app(world.container))
-    async with httpx2.AsyncClient(transport=transport, base_url="http://tracer") as client:
-        yield Api(world, client)
 
 
 async def reported(api: Api, who: str) -> dict[str, Any]:

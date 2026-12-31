@@ -27,6 +27,7 @@ from tracer.shared.identifiers import TenantId, UserId
 
 TOKEN_PREFIX: Final = "trc_"  # noqa: S105  # makes a leaked token recognisable to scanners
 DEFAULT_LIFETIME: Final = timedelta(days=90)
+CONNECTION_LIFETIME: Final = timedelta(days=365)  # nobody is there to sign in again every quarter
 
 
 class AccessControl:
@@ -81,6 +82,24 @@ class AccessControl:
         if not await self._store.revoke_token(tenant_id, token_id, self._clock.now()):
             raise NotFoundError(f"token {token_id} does not exist or is already revoked")
 
+    # ------------------------------------------------------------ connections
+
+    async def connections(self, by: Principal) -> list[StoredToken]:
+        """The programs that may bring data in."""
+        by.require(Role.ADMIN)
+        return await self._store.tokens(by.tenant_id, Role.CONNECTOR)
+
+    async def connect(self, by: Principal, name: str) -> str:
+        by.require(Role.ADMIN)
+        return await self.issue_token(
+            by.tenant_id, name=name, role=Role.CONNECTOR, lifetime=CONNECTION_LIFETIME
+        )
+
+    async def disconnect(self, by: Principal, token_id: UUID) -> None:
+        if token_id not in {t.id for t in await self.connections(by)}:
+            raise NotFoundError(f"connection {token_id} does not exist or is already ended")
+        await self.revoke_token(by.tenant_id, token_id)
+
     # ----------------------------------------------------------------- policy
 
     async def policy(self, tenant_id: TenantId) -> PolicyVersion:
@@ -91,7 +110,7 @@ class AccessControl:
         """Publish a new version: the current policy with these settings replaced."""
         by.require(Role.ADMIN)
         current = await self.policy(by.tenant_id)
-        policy = Policy.from_json({**current.policy.to_json(), **changes})
+        policy = current.policy.changed(changes)
         new = PolicyVersion(current.version + 1, policy, self._clock.now(), by.name)
         if not await self._store.add_policy(by.tenant_id, new):
             raise ConcurrencyConflictError("policy", str(by.tenant_id), current.version)

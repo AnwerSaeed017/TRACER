@@ -6,8 +6,12 @@ export function money({ amount, currency }: Amount): string {
   return `${value.toLocaleString("en-GB", { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${currency}`;
 }
 
+// "Due on the 5th" means the company's 5th, wherever the reader is.
+let zone: string | undefined;
+export const showTimesOf = (timeZone: string) => void (zone = timeZone);
+
 export const day = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: zone });
 
 export const moment = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", {
@@ -15,6 +19,7 @@ export const moment = (iso: string) =>
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: zone,
   });
 
 /** How long until then, in the unit someone would say it in. */

@@ -239,7 +239,16 @@ class TestAccess:
         admin = Principal(tenant.id, UserId.new(), "Root", Role.ADMIN)
         assert (await access.policy(tenant.id)).version == 0
         await access.change_policy(admin, {"plan_valid_hours": 4})
-        latest = await access.change_policy(admin, {"currency": "EUR"})
+        latest = await access.change_policy(
+            admin,
+            {
+                "currency": "EUR",
+                "default_penalty_per_day": "90",
+                "approval_limits": {"admin": None},
+                "dual_approval_above": None,
+                "exchange_rates": {},
+            },
+        )
         assert latest == await access.policy(tenant.id)
         assert (latest.version, latest.policy.plan_valid_hours, latest.policy.currency) == (
             2,

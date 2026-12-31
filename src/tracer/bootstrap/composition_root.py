@@ -52,20 +52,24 @@ from tracer.modules.ingestion.application.intake import (
 )
 from tracer.modules.ingestion.domain.source_document import SourceDocumentId
 from tracer.modules.knowledge.adapters.persistence.import_log import SqlAlchemyImportLog
+from tracer.modules.knowledge.adapters.persistence.mapping_store import SqlAlchemyMappingStore
 from tracer.modules.knowledge.adapters.persistence.unit_of_work import (
     SqlAlchemyGraphUnitOfWork,
     SqlAlchemyOntologyUnitOfWork,
 )
+from tracer.modules.knowledge.adapters.table_files import SpreadsheetReader
 from tracer.modules.knowledge.application.assertion_ledger import AssertionLedger
 from tracer.modules.knowledge.application.entity_registry import EntityRegistry
 from tracer.modules.knowledge.application.entity_resolver import EntityResolver
 from tracer.modules.knowledge.application.graph_explorer import GraphExplorer
 from tracer.modules.knowledge.application.master_data import MasterDataImport
 from tracer.modules.knowledge.application.ontology_registry import OntologyRegistry
+from tracer.modules.knowledge.application.table_imports import TableImports
 from tracer.modules.memory.adapters.persistence.store import SqlAlchemyEpisodeStore
 from tracer.modules.memory.application.episodic_memory import EpisodicMemory
 from tracer.modules.orchestration.adapters.messaging.wake_consumer import WakeCaseConsumer
 from tracer.modules.orchestration.adapters.models.readers import (
+    ModelColumnReader,
     ModelExplanationWriter,
     ModelSignalReader,
 )
@@ -76,6 +80,7 @@ from tracer.modules.orchestration.adapters.persistence.store import (
 from tracer.modules.orchestration.application.case_decisions import CaseDecisions
 from tracer.modules.orchestration.application.case_workflow import CaseServices, CaseWorkflow
 from tracer.modules.orchestration.application.insights import Insights
+from tracer.modules.orchestration.application.onboarding import Onboarding
 from tracer.modules.orchestration.application.situation import SituationBuilder
 from tracer.modules.reasoning.adapters.cp_sat_planner import CpSatPlanner
 from tracer.modules.retrieval.adapters.messaging.index_consumer import IndexDocumentConsumer
@@ -125,6 +130,7 @@ class Container:
     assertion_ledger: AssertionLedger
     graph_explorer: GraphExplorer
     master_data: MasterDataImport
+    onboarding: Onboarding
     documents: DocumentReader
     archive: DocumentArchive
     access: AccessControl
@@ -232,8 +238,10 @@ def build_container(
     assertion_ledger = AssertionLedger(graph_unit_of_work, ontology_registry, clock)
     graph_explorer = GraphExplorer(graph_unit_of_work, clock)
     imports = SqlAlchemyImportLog(sessions)
+    master_data = MasterDataImport(entity_registry, assertion_ledger, imports, clock)
 
     documents = DocumentReader(ingestion_unit_of_work, parser)
+    archive = DocumentArchive(ingestion_unit_of_work, clock)
 
     async def read_document(tenant_id: TenantId, document_id: EvidenceId) -> DocumentText | None:
         found = await documents.read(tenant_id, [SourceDocumentId(document_id.value)])
@@ -351,9 +359,23 @@ def build_container(
         entity_resolver=entity_resolver,
         assertion_ledger=assertion_ledger,
         graph_explorer=graph_explorer,
-        master_data=MasterDataImport(entity_registry, assertion_ledger, imports, clock),
+        master_data=master_data,
+        onboarding=Onboarding(
+            TableImports(
+                master_data,
+                entity_registry,
+                graph_explorer,
+                SqlAlchemyMappingStore(sessions),
+                imports,
+                clock,
+            ),
+            SpreadsheetReader(),
+            archive,
+            access,
+            ModelColumnReader(gateway) if providers else None,
+        ),
         documents=documents,
-        archive=DocumentArchive(ingestion_unit_of_work, clock),
+        archive=archive,
         access=access,
         single_sign_on=single_sign_on,
         cases=cases,

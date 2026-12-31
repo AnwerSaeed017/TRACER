@@ -236,10 +236,28 @@ class GraphEdgeEvidenceRecord(Base):
 
 
 class DataImportRecord(Base):
-    """How old each source system's data is. One row per system: the last complete import."""
+    """How old each source system's data is. One row per system, or per table of a system
+    ("sap/stock"): the last complete import."""
 
     __tablename__ = "data_imports"
 
     tenant_id: Mapped[UUID] = mapped_column(primary_key=True)
-    source_system: Mapped[str] = mapped_column(String(60), primary_key=True)
+    source_system: Mapped[str] = mapped_column(String(100), primary_key=True)
     as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class TableMappingRecord(Base):
+    """How a company's own tables are read. Every version is kept, so that an old import can be
+    explained."""
+
+    __tablename__ = "table_mappings"
+
+    tenant_id: Mapped[UUID] = mapped_column(primary_key=True)
+    source_system: Mapped[str] = mapped_column(String(60), primary_key=True)
+    table_key: Mapped[str] = mapped_column(String(30), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    content: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str] = mapped_column(String(100))
+
+    __table_args__ = (CheckConstraint("version >= 1", name="version_positive"),)

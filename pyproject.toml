@@ -17,7 +17,9 @@ dependencies = [
     "pydantic>=2",
     "pydantic-settings>=2.16.2",
     "pyjwt[crypto]>=2.15.1",
+    "python-calamine>=0.6",
     "sqlalchemy[asyncio]>=2",
+    "tzdata>=2026.6",
     "uvicorn[standard]>=0.54.0",
 ]
 
@@ -34,11 +36,13 @@ dev = [
     "hypothesis>=6.170.15",
     "import-linter>=2.16",
     "mypy>=2.4.1",
+    "openpyxl>=3.1.5",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
     "pytest-xdist>=3.9.0",
     "ruff>=0.17.4",
+    "types-openpyxl>=3.1.5.20261230",
 ]
 
 [project.scripts]
@@ -71,6 +75,8 @@ select = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]   # assert and fake credentials are fine in tests
 "migrations/**" = ["N999", "E501"]   # generated SQL strings are not wrapped by hand
+"src/tracer/modules/knowledge/domain/tables/words.py" = ["E501"]   # word lists
+"tests/{buyers,evaluation/columns}.py" = ["E501", "RUF001"]   # column names in many scripts
 "scripts/render_ontology.py" = ["E501"]   # embedded HTML/JS template
 
 [tool.mypy]

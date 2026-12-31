@@ -2,8 +2,8 @@
 
 Data valid under the previous version must stay valid under the new one, so a new version may
 only *add*: new types, new relations, new optional attributes, wider relation endpoints,
-quantities in any unit where one dimension was required, and deprecation marks. Everything else is
-reported, and the publish is refused.
+quantities in any unit where one dimension was required, a lower bound that begins lower, and
+deprecation marks. Everything else is reported, and the publish is refused.
 """
 
 from collections.abc import Iterable

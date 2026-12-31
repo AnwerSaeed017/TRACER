@@ -19,6 +19,7 @@ from tracer.modules.knowledge.adapters.persistence.graph_models import (
     GraphEdgeEvidenceRecord,
     GraphEdgeRecord,
     GraphNodeIdentifierRecord,
+    GraphNodeRecord,
 )
 from tracer.modules.knowledge.application.graph_ports import EdgeFilter
 from tracer.modules.knowledge.domain.assertions import (
@@ -36,6 +37,7 @@ from tracer.shared.identifiers import EvidenceId, TenantId
 _EDGE: Final = GraphEdgeRecord
 # A traversal is interactive: better a clear failure than a query that occupies a connection.
 TRAVERSAL_TIMEOUT_MS: Final = 3000
+FINISHED: Final = ("delivered", "shipped", "done", "cancelled", "released")
 
 
 class SqlAlchemyAssertionRepository:
@@ -252,6 +254,29 @@ class SqlAlchemyAssertionRepository:
             .limit(limit)
         )
         return [_to_domain(r) for r in rows]
+
+    async def count_by_relation(self, tenant_id: TenantId) -> dict[tuple[str, str], int]:
+        starts = (
+            select(_EDGE.relation_key, _EDGE.source_node_id)
+            .where(
+                _EDGE.tenant_id == tenant_id.value,
+                _EDGE.recorded_to.is_(None),
+                _EDGE.status != AssertionStatus.RETRACTED.value,
+            )
+            .distinct()
+            .subquery()
+        )
+        node = GraphNodeRecord
+        rows = await self._session.execute(
+            select(node.type_key, starts.c.relation_key, func.count())
+            .join(starts, starts.c.source_node_id == node.id)
+            .where(
+                node.tenant_id == tenant_id.value,
+                func.coalesce(node.properties["status"].astext, "").not_in(FINISHED),
+            )
+            .group_by(node.type_key, starts.c.relation_key)
+        )
+        return {(kind, relation): n for kind, relation, n in rows}
 
     async def history(self, assertion: Assertion, *, limit: int) -> list[Assertion]:
         rows = await self._session.scalars(

@@ -1,6 +1,7 @@
 """A new version may add and deprecate; anything that could invalidate existing data is refused."""
 
 from dataclasses import replace
+from decimal import Decimal
 
 import pytest
 
@@ -62,6 +63,23 @@ class TestAllowed:
     def test_widening_relation_endpoints(self) -> None:
         v2 = change_relation("SUPPLIES", source_types=frozenset({"SUPPLIER", "FACTORY"}))
         assert incompatibilities(V1, v2) == []
+
+    def test_a_lower_bound_may_only_be_lowered(self) -> None:
+        """Stock of nothing became valid: an installation with the older core must take that."""
+
+        def stock(minimum: int, *, exclusive: bool) -> PackageContent:
+            lot_of = next(r for r in V1.relation_types if r.key == "LOT_OF")
+            quantity = next(a for a in lot_of.attributes if a.name == "quantity")
+            changed = replace(quantity, minimum=Decimal(minimum), exclusive_minimum=exclusive)
+            others = [a for a in lot_of.attributes if a.name != "quantity"]
+            return change_relation("LOT_OF", attributes=(changed, *others))
+
+        more_than_none, from_none = stock(0, exclusive=True), stock(0, exclusive=False)
+        assert incompatibilities(more_than_none, from_none) == []
+        assert incompatibilities(stock(5, exclusive=False), from_none) == []
+        assert incompatibilities(from_none, more_than_none) == [
+            "LOT_OF: attribute quantity changed its definition"
+        ]
 
     def test_rewording_a_description(self) -> None:
         assert incompatibilities(V1, change_type("SUPPLIER", description="reworded")) == []

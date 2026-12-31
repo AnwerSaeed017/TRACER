@@ -1,4 +1,4 @@
-"""Who may do what. Roles are ordered: each one may do everything the ones before it may."""
+"""Who may do what. People's roles are ordered: each may do everything the ones before it may."""
 
 from dataclasses import dataclass
 from enum import StrEnum
@@ -12,10 +12,13 @@ class Role(StrEnum):
     PLANNER = "planner"  # choose options, replan with limits, dismiss cases
     APPROVER = "approver"  # approve plans within the policy's limit
     ADMIN = "admin"  # change the policy
+    CONNECTOR = "connector"  # a program: brings data in, sees what a viewer sees, decides nothing
 
     def includes(self, other: "Role") -> bool:
+        if self is Role.CONNECTOR:
+            return other in (Role.CONNECTOR, Role.VIEWER)
         order = list(Role)
-        return order.index(self) >= order.index(other)
+        return self is Role.ADMIN or order.index(self) >= order.index(other)
 
 
 class PermissionDeniedError(DomainError):

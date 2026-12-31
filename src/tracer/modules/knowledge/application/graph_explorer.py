@@ -142,6 +142,11 @@ class GraphExplorer:
         async with self._unit_of_work() as uow:
             return await uow.nodes.get_many(tenant_id, node_ids)
 
+    async def count_by_relation(self, tenant_id: TenantId) -> dict[tuple[str, str], int]:
+        """How many things of a type have this relation now, finished ones not counted."""
+        async with self._unit_of_work() as uow:
+            return await uow.assertions.count_by_relation(tenant_id)
+
     async def count_by_type(self, tenant_id: TenantId) -> dict[str, int]:
         async with self._unit_of_work() as uow:
             return await uow.nodes.count_by_type(tenant_id)

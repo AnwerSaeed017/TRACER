@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { session, type CasePage, type Me, type SourceDocument } from "./api";
 import { CasesPage } from "./cases/CasesPage";
-import { moment } from "./format";
+import { DataPage } from "./data/DataPage";
+import { moment, showTimesOf } from "./format";
 import { Jump } from "./Jump";
 import { LearningPage } from "./LearningPage";
 import { NetworkPage } from "./NetworkPage";
@@ -15,6 +16,7 @@ const PAGES = {
   cases: ["Cases", CasesPage],
   network: ["Network", NetworkPage],
   learning: ["What worked", LearningPage],
+  data: ["Data", DataPage],
   rules: ["Rules", RulesPage],
   system: ["System", SystemPage],
 } as const;
@@ -65,6 +67,7 @@ function Desk() {
       window.removeEventListener("keydown", pressed);
     };
   }, []);
+  if (me.data) showTimesOf(me.data.time_zone);
   const [title, Page] = PAGES[route.page];
   useEffect(() => {
     window.document.title = `${waiting ? `(${waiting}) ` : ""}${title} | TRACER`;

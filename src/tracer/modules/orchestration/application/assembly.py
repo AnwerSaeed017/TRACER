@@ -12,7 +12,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from typing import Final
 
 from tracer.modules.decisioning.application.supply_holds import Hold, SourceKey
@@ -133,7 +133,7 @@ class Assembly:
         self.case, self.policy, self.policy_version = case, policy, policy_version
         self.named, self.hit, self.graph, self.held = named, hit, graph, held
         self.known, self.said_by = _joined(findings)
-        self.notes, self.now, self.as_of = notes, now, as_of
+        self.notes, self.now, self.as_of = notes, now.astimezone(policy.zone), as_of
         self.labels = {str(i): label_of(n) for i, n in graph.nodes.items()}
         self.units: dict[str, UnitOfMeasure] = {}
         self.contents: dict[str, dict[str, Quantity]] = {}  # product -> package -> inside
@@ -141,6 +141,9 @@ class Assembly:
         self.edges: dict[str, list[Assertion]] = defaultdict(list)
         for edge in sorted(graph.edges, key=lambda e: str(e.id)):
             self.edges[edge.relation_key].append(edge)
+        self.recipes: dict[GraphNodeId, list[Assertion]] = defaultdict(list)
+        for edge in self.edges["MADE_FROM"]:
+            self.recipes[edge.source_id].append(edge)
 
     def build(self) -> Situation:
         products = {str(n.id): label_of(n) for n in self.graph.of_type("PRODUCT")}
@@ -194,6 +197,10 @@ class Assembly:
         )
 
     # ------------------------------------------------------------------ parts
+
+    def _local(self, moment: str) -> datetime:
+        """In the company's own time zone: plans name days, and a day is a day there."""
+        return datetime.fromisoformat(moment).astimezone(self.policy.zone)
 
     def _sites(self) -> tuple[Site, ...]:
         sites = []
@@ -280,7 +287,7 @@ class Assembly:
                     id=str(node.id),
                     label=label_of(node),
                     site_id=None if site is None else str(site),
-                    arrives_at=datetime.fromisoformat(arrives),
+                    arrives_at=self._local(arrives),
                     carries=carries[node.id],
                     expedite_cost=self._money(known.get("expedite_cost"), label_of(node)),
                     expedite_days_saved=known.get("expedite_days_saved", 0),
@@ -323,7 +330,7 @@ class Assembly:
                     label=label_of(node),
                     customer=customer.get(node.id, "unknown customer"),
                     site_id=site_of.get(node.id),
-                    due_at=datetime.fromisoformat(due),
+                    due_at=self._local(due),
                     needs=needs[node.id],
                     penalty_per_day=penalty,
                 )
@@ -397,20 +404,24 @@ class Assembly:
                 product.properties["quantity"], product.target_id, product.source_id
             )
             start, finish = known.get("planned_start"), known.get("planned_finish")
+            uses = needs[node.id]
+            if not uses and quantity is not None and (parts := self._recipe(product.target_id)):
+                uses = {p: _share(quantity, q, per) for p, q, per in parts}
+                self.notes.assume(f"{label_of(node)} needs what the recipe says")
             missing = [
                 name
                 for name, value in (
                     ("start", start),
                     ("finish", finish),
                     ("quantity", quantity),
-                    ("components", None not in needs[node.id].values() or None),
+                    ("components", None not in uses.values() or None),
                 )
                 if value is None
             ]
             if missing or quantity is None or start is None or finish is None:
                 self.notes.gap(f"{label_of(node)}: no usable {', '.join(missing)}, not counted on")
                 continue
-            begins, ends = datetime.fromisoformat(start), datetime.fromisoformat(finish)
+            begins, ends = self._local(start), self._local(finish)
             started = known.get("status") == "started"  # it has what it needs
             found.append(
                 Production(
@@ -419,7 +430,7 @@ class Assembly:
                     product_id=str(product.target_id),
                     site_id=site_of.get(node.id),
                     quantity=quantity,
-                    needs={} if started else {p: q for p, q in needs[node.id].items() if q},
+                    needs={} if started else {p: q for p, q in uses.items() if q},
                     starts_at=ends if started else begins,
                     takes=timedelta(0) if started else max(ends - begins, timedelta(0)),
                 )
@@ -428,14 +439,24 @@ class Assembly:
             self.notes.assume("people and machines are free when the components have arrived")
         return found
 
+    def _recipe(self, product: GraphNodeId) -> list[tuple[str, Decimal | None, Decimal | None]]:
+        """Each component, how much of it, and how much of the product that makes."""
+        return [
+            (
+                str(e.target_id),
+                self._quantity(e.properties["quantity"], e.target_id, product),
+                self._quantity(e.properties.get("makes"), product, product)
+                if "makes" in e.properties
+                else Decimal(1),
+            )
+            for e in self.recipes.get(product, ())
+        ]
+
     def _possible_productions(self) -> list[Production]:
         """Making more than is planned: what the recipe and the site allow."""
-        recipe: dict[GraphNodeId, list[Assertion]] = defaultdict(list)
-        for e in self.edges["MADE_FROM"]:
-            recipe[e.source_id].append(e)
         sites: dict[GraphNodeId, Assertion] = {}
         for e in self.edges["MADE_AT"]:
-            if self.graph.nodes[e.source_id].type_key == "PRODUCT" and e.source_id in recipe:
+            if self.graph.nodes[e.source_id].type_key == "PRODUCT" and e.source_id in self.recipes:
                 other = sites.setdefault(e.source_id, e)
                 if other is not e:
                     self.notes.gap(
@@ -446,16 +467,7 @@ class Assembly:
         for product, at in sites.items():
             who, days = self._name(product), at.properties.get("days")
             most = self._quantity(at.properties.get("available_quantity"), product, product)
-            parts = [
-                (
-                    str(e.target_id),
-                    self._quantity(e.properties["quantity"], e.target_id, product),
-                    self._quantity(e.properties.get("makes"), product, product)
-                    if "makes" in e.properties
-                    else Decimal(1),
-                )
-                for e in recipe[product]
-            ]
+            parts = self._recipe(product)
             missing = [
                 name
                 for name, value in (
@@ -810,6 +822,14 @@ def _common_multiple(quantities: Sequence[Decimal]) -> Decimal:
     scale = max((-int(q.normalize().as_tuple().exponent) for q in quantities), default=0)
     scale = max(scale, 0)
     return Decimal(math.lcm(*(int(q.scaleb(scale)) for q in quantities))).scaleb(-scale)
+
+
+def _share(total: Decimal, part: Decimal | None, makes: Decimal | None) -> Decimal | None:
+    """What ``total`` of a product takes of one component. Never less than it takes."""
+    if part is None or not makes:
+        return None
+    exact = (total * part / makes).quantize(Decimal("0.000001"), ROUND_CEILING)
+    return whole if exact == (whole := exact.to_integral_value()) else exact.normalize()
 
 
 def key_of(node: GraphNode) -> str:

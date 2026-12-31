@@ -68,6 +68,7 @@ fieldset:disabled input { background: var(--shallow); border-color: var(--line);
 
 .hint { color: var(--ink-2); font-size: 12px; }
 .problem { padding: 8px 12px; background: var(--caution); border-left: 4px solid var(--late); }
+.note { padding: 12px 14px; background: var(--shallow); border-left: 4px solid var(--plan); }
 .plain { list-style: none; }
 .plain li + li { margin-top: 6px; }
 
@@ -377,6 +378,27 @@ dialog::backdrop { background: rgb(18 49 66 / 0.55); }
 dialog form { float: right; }
 dialog pre { margin: 16px 0 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 mark { background: var(--land); color: inherit; padding: 1px 2px; }
+
+/* -------------------------------------------------------------------- data */
+
+.drop { display: grid; gap: 6px; padding: 26px; border: 2px dashed var(--ink-2); border-radius: 3px; cursor: pointer; }
+.drop:hover, .drop.over { background: var(--shallow); border-color: var(--plan); }
+.drop strong { font-size: 16px; }
+.drop input { max-width: 420px; margin-top: 6px; }
+.tables th { width: 24%; }
+.tables td:nth-child(2) { width: 22%; }
+.tables summary { color: var(--ink-2); font-size: 12px; margin-top: 4px; }
+em.need { font-style: normal; font-size: 12px; margin-left: 8px; padding: 1px 7px; background: var(--land); }
+.inline { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; }
+.inline label { display: grid; gap: 4px; min-width: 220px; }
+.check { display: block; padding: 4px 0; }
+tr.unused th, tr.unused td { color: var(--ink-2); }
+caption { text-align: left; padding-bottom: 6px; }
+.command { padding: 12px 14px; background: var(--shallow); overflow-x: auto; font-size: 12px; }
+code { overflow-wrap: anywhere; }
+.rate { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.rules .rate input { max-width: 90px; }
+.rules .note { grid-column: 1 / -1; }
 
 @media (max-width: 1240px) {
   .cases { grid-template-columns: minmax(0, 1fr) 320px; }

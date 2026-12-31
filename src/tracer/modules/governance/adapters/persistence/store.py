@@ -55,12 +55,21 @@ class SqlAlchemyGovernanceStore:
             row = await session.scalar(
                 select(ApiTokenRecord).where(ApiTokenRecord.token_sha256 == digest)
             )
-        if row is None:
-            return None
-        principal = Principal(
-            TenantId(row.tenant_id), UserId(row.user_id), row.name, Role(row.role)
-        )
-        return StoredToken(row.id, principal, row.expires_at, row.revoked_at is not None)
+        return None if row is None else _stored(row)
+
+    async def tokens(self, tenant_id: TenantId, role: Role) -> list[StoredToken]:
+        row = ApiTokenRecord
+        async with self._sessions() as session:
+            rows = await session.scalars(
+                select(row)
+                .where(
+                    row.tenant_id == tenant_id.value,
+                    row.role == role.value,
+                    row.revoked_at.is_(None),
+                )
+                .order_by(row.created_at)
+            )
+            return [_stored(r) for r in rows]
 
     async def names(self, tenant_id: TenantId) -> dict[UserId, str]:
         async with self._sessions() as session:
@@ -114,3 +123,8 @@ class SqlAlchemyGovernanceStore:
                 .returning(TenantPolicyRecord.version)
             )
         return added is not None
+
+
+def _stored(row: ApiTokenRecord) -> StoredToken:
+    principal = Principal(TenantId(row.tenant_id), UserId(row.user_id), row.name, Role(row.role))
+    return StoredToken(row.id, principal, row.expires_at, row.revoked_at is not None)

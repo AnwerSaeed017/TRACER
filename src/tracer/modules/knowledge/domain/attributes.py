@@ -222,10 +222,15 @@ class AttributeDefinition:
 
     def accepts_all_of(self, older: "AttributeDefinition") -> bool:
         """Every value valid under ``older`` is valid here: the same contract, or one that no
-        longer insists on a dimension."""
-        return self.same_contract_as(
-            older if self.dimension is not None else replace(older, dimension=None)
-        )
+        longer insists on a dimension or begins lower."""
+        if self.dimension is None:
+            older = replace(older, dimension=None)
+        if self.minimum is None or (
+            older.minimum is not None
+            and (self.minimum, self.exclusive_minimum) <= (older.minimum, older.exclusive_minimum)
+        ):
+            older = replace(older, minimum=self.minimum, exclusive_minimum=self.exclusive_minimum)
+        return self.same_contract_as(older)
 
 
 # ---------------------------------------------------------------------- value checks

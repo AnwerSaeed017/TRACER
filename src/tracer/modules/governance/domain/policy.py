@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from decimal import Decimal
 from typing import Any, Final
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from tracer.modules.governance.domain.access import PermissionDeniedError, Role
 from tracer.shared.errors import InvalidValueError
@@ -15,11 +16,15 @@ from tracer.shared.guards import to_decimal
 from tracer.shared.money import Money
 
 MAX_SCENARIOS: Final = 6
+_IN_CURRENCY: Final = frozenset(
+    {"default_penalty_per_day", "approval_limits", "dual_approval_above", "exchange_rates"}
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Policy:
     currency: str = "USD"
+    time_zone: str = "UTC"  # whose days "due 5 January" means
     # (name, weight in percent, days added to the estimated delay)
     scenarios: tuple[tuple[str, int, int], ...] = (
         ("clears early", 20, -2),
@@ -51,6 +56,12 @@ class Policy:
 
     def __post_init__(self) -> None:
         Money.zero(self.currency)  # validates the code
+        try:
+            self.zone  # noqa: B018
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            raise InvalidValueError(
+                f"“{self.time_zone}” is not a time zone; use a name like Asia/Karachi"
+            ) from None
         if not 1 <= len(self.scenarios) <= MAX_SCENARIOS:
             raise InvalidValueError(f"a policy has 1 to {MAX_SCENARIOS} scenarios")
         if sum(percent for _, percent, _ in self.scenarios) != 100 or any(
@@ -69,6 +80,21 @@ class Policy:
             raise InvalidValueError("amounts in a policy must be zero or more")
         if any(rate <= 0 for rate in self.exchange_rates.values()):
             raise InvalidValueError("exchange rates must be positive")
+
+    @property
+    def zone(self) -> ZoneInfo:
+        return ZoneInfo(self.time_zone)
+
+    def changed(self, changes: Mapping[str, Any]) -> "Policy":
+        """This policy with some settings replaced. Amounts are in its currency: with a new one,
+        25,000 would mean something else, so every amount is stated again."""
+        if changes.get("currency", self.currency) != self.currency and (
+            missing := _IN_CURRENCY - changes.keys()
+        ):
+            raise InvalidValueError(
+                f"a new currency changes what every amount means: also state {sorted(missing)}"
+            )
+        return Policy.from_json({**self.to_json(), **changes})
 
     # ---------------------------------------------------------------- decisions
 

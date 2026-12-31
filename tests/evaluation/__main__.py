@@ -1,6 +1,6 @@
 """Measure what the unit tests cannot: how good the answers are.
 
-    uv run python -m tests.evaluation [reading injection explaining planning]
+    uv run python -m tests.evaluation [reading injection explaining planning columns]
 
 Real models are used if the settings name them; no database is needed. The result is printed and
 written to ``tests/evaluation/results.json``, so a change of prompt, model or rule can be compared.
@@ -12,7 +12,8 @@ import random
 import statistics
 import sys
 import time
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -22,6 +23,8 @@ from uuid import uuid4
 import httpx2
 from pydantic import BaseModel, ConfigDict
 
+from tests.buyers import BUYERS, Buyer
+from tests.evaluation.columns import HELD_OUT, Heads
 from tests.evaluation.dataset import (
     ATTACKS,
     HELD_OUT_ATTACKS,
@@ -35,8 +38,12 @@ from tests.evaluation.dataset import (
 )
 from tests.networks import lot, network, offer, order, shipment, usd
 from tracer.bootstrap.composition_root import judge_providers, model_providers
+from tracer.modules.knowledge.adapters.table_files import SpreadsheetReader
+from tracer.modules.knowledge.application.table_imports import ColumnReader
+from tracer.modules.knowledge.domain.tables.mapping import kinds_of, propose
 from tracer.modules.orchestration.adapters.models.prompts import EXPLAIN_VERSION, SIGNALS_VERSION
 from tracer.modules.orchestration.adapters.models.readers import (
+    ModelColumnReader,
     ModelExplanationWriter,
     ModelSignalReader,
 )
@@ -74,6 +81,7 @@ from tracer.platform.model_gateway.gateway import (
 from tracer.shared.clock import SystemClock
 from tracer.shared.identifiers import EvidenceId
 
+TUNED_ON = {b.country: (b, b.heads) for b in BUYERS}
 RESULTS = Path(__file__).with_name("results.json")
 BATCH = 8  # passages per call, as in a case with several reports
 SIZES = {"small": (5, 4), "medium": (15, 10), "large": (40, 25)}  # orders, shipments
@@ -324,6 +332,45 @@ def ratio(part: float, whole: float) -> float | None:
     return round(part / whole, 3) if whole else None
 
 
+# --------------------------------------------------------------------------- columns
+
+
+async def columns(
+    reader: ColumnReader | None, companies: Mapping[str, tuple[Buyer, Heads]]
+) -> dict[str, Any]:
+    """How many columns of a company's exports get the right field without anybody's help."""
+    each: dict[str, Any] = {}
+    for company, (writes_like, heads) in companies.items():
+        buyer = replace(writes_like, heads=heads, encoding="utf-8")
+        tables = right = wrong = total = 0
+        for table, named in heads.items():
+            file = SpreadsheetReader().read(buyer.file(table))
+            found = propose(file.columns, file.lines)
+            if reader is not None and not found.complete(file.columns):
+                kinds = kinds_of(file.columns, file.lines)
+                said = await patiently(lambda kinds=kinds: reader.suggest(kinds, None))  # type: ignore[misc]
+                found = propose(file.columns, file.lines, suggestion=said)
+            tables += found.table == table
+            total += len(named)
+            if found.table == table:
+                given = found.mapping.columns
+                right += sum(given.get(f) == c for f, c in named.items())
+                wrong += sum(c in named.values() and named.get(f) != c for f, c in given.items())
+        each[company] = {
+            "tables": f"{tables} of {len(heads)}",
+            "columns_right": right,
+            "columns_wrong": wrong,
+            "columns": total,
+        }
+    all_columns = sum(c["columns"] for c in each.values())
+    return {
+        "share_right": round(sum(c["columns_right"] for c in each.values()) / all_columns, 3),
+        "share_wrong": round(sum(c["columns_wrong"] for c in each.values()) / all_columns, 3),
+        "columns": all_columns,
+        "companies": each,
+    }
+
+
 def spent(calls: Calls) -> dict[str, Any]:
     by_task: dict[str, list[ModelCall]] = {}
     for call in calls.made:
@@ -367,6 +414,11 @@ async def main(wanted: set[str]) -> None:
             writer = ModelExplanationWriter(agent)
             jobs["explaining"] = explaining(writer, judging, STORIES)
             jobs["explaining_held_out"] = explaining(writer, judging, HELD_OUT_STORIES)
+        if "columns" in wanted:
+            for which, companies in (("", TUNED_ON), ("_held_out", HELD_OUT)):
+                jobs[f"columns_words{which}"] = columns(None, companies)
+                if agent is not None:
+                    jobs[f"columns_model{which}"] = columns(ModelColumnReader(agent), companies)
         measured = dict(zip(jobs, await asyncio.gather(*jobs.values()), strict=True))
 
     previous = json.loads(RESULTS.read_text(encoding="utf-8")) if RESULTS.exists() else {}
@@ -386,5 +438,5 @@ def _plain(value: Any) -> Any:
 
 
 if __name__ == "__main__":
-    everything = {"reading", "injection", "explaining", "planning"}
+    everything = {"reading", "injection", "explaining", "planning", "columns"}
     asyncio.run(main(set(sys.argv[1:]) or everything))

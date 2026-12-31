@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { call, type Policy } from "./api";
 import type { PageProps } from "./App";
 import { moment, words } from "./format";
@@ -7,6 +7,7 @@ import { useAction, useApi } from "./useApi";
 export function RulesPage({ me }: PageProps) {
   const { data, error, set } = useApi<Policy>("/policy");
   const action = useAction();
+  const [chosen, setChosen] = useState<string | null>(null);
   if (!data) return <main className="empty">{error && <p className="problem">{error}</p>}</main>;
   const s = data.settings;
   const locked = me.role !== "admin";
@@ -15,7 +16,11 @@ export function RulesPage({ me }: PageProps) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const text = (name: string) => String(form.get(name)).trim();
+    const rates = form.getAll("rate-of").map((code, i) => [String(code).trim().toUpperCase(), String(form.getAll("rate")[i])]);
     const changes = {
+      currency,
+      time_zone: text("zone"),
+      exchange_rates: Object.fromEntries(rates.filter(([code, rate]) => code && rate)),
       dual_approval_above: text("dual") || null,
       approval_limits: { ...s.approval_limits, approver: text("approver") || null },
       default_penalty_per_day: text("penalty"),
@@ -26,17 +31,20 @@ export function RulesPage({ me }: PageProps) {
     };
     void action.run("save", async () => set(await call<Policy>("PATCH", "/policy", changes)));
   };
+  const currency = chosen ?? s.currency;
+  const restate = currency !== s.currency; // 25,000 would silently mean something else
   const amount = (name: string, label: string, current: string | null, required = false) => (
     <label>
-      {label} ({s.currency})
+      {label} ({currency})
       <input
+        key={String(restate)}
         name={name}
         type="number"
         min="0"
         step="0.01"
-        placeholder="no limit"
-        defaultValue={current ?? ""}
-        required={required}
+        placeholder={restate && current !== null ? `was ${current} ${s.currency}` : "no limit"}
+        defaultValue={restate ? "" : (current ?? "")}
+        required={required || (restate && current !== null)}
       />
     </label>
   );
@@ -51,6 +59,42 @@ export function RulesPage({ me }: PageProps) {
         Every plan keeps the version it was made under.
       </p>
       <form key={data.version} onSubmit={save}>
+        <fieldset disabled={locked} className="rules">
+          <legend>Your company</legend>
+          <label>
+            Currency of all amounts
+            <input
+              name="currency"
+              list="currencies"
+              pattern="[A-Za-z]{3}"
+              title="Three letters, such as PKR"
+              value={currency}
+              onChange={(event) => setChosen(event.target.value.toUpperCase())}
+              required
+            />
+            <Names id="currencies" of="currency" />
+          </label>
+          <label>
+            Time zone of the days in your lists
+            <input name="zone" list="zones" defaultValue={s.time_zone} required />
+            <Names id="zones" of="timeZone" />
+          </label>
+          {restate && (
+            <p className="note">Every amount below now counts in {currency}. Please state each one again.</p>
+          )}
+        </fieldset>
+        <fieldset disabled={locked} className="rules">
+          <legend>Other currencies you buy or sell in</legend>
+          {[...Object.entries(s.exchange_rates), ["", ""]].map(([code, rate], i) => (
+            <label key={code || i}>
+              <span className="rate">
+                1 <input name="rate-of" aria-label="Currency" list="currencies" pattern="[A-Za-z]{3}" defaultValue={code} /> =
+                <input name="rate" aria-label={`Rate in ${currency}`} type="number" min="0" step="any" defaultValue={restate ? "" : rate} />{" "}
+                {currency}
+              </span>
+            </label>
+          ))}
+        </fieldset>
         <fieldset disabled={locked} className="rules">
           <legend>Approvals</legend>
           {amount("approver", "An approver may approve up to", s.approval_limits.approver ?? null)}
@@ -108,5 +152,16 @@ export function RulesPage({ me }: PageProps) {
         </table>
       </section>
     </main>
+  );
+}
+
+/** What the browser knows, to choose from while typing. */
+function Names({ id, of }: { id: string; of: "currency" | "timeZone" }) {
+  return (
+    <datalist id={id}>
+      {Intl.supportedValuesOf(of).map((name) => (
+        <option key={name} value={name} />
+      ))}
+    </datalist>
   );
 }

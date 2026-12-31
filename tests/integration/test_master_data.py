@@ -2,11 +2,14 @@
 
 import asyncio
 from decimal import Decimal
+from time import perf_counter
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.world import World
+from tracer.modules.knowledge.application.entity_resolver import Mention
 from tracer.modules.knowledge.application.master_data import (
     Complete,
     EntityRow,
@@ -15,7 +18,8 @@ from tracer.modules.knowledge.application.master_data import (
 )
 from tracer.modules.knowledge.domain.identity import ExternalIdentifier
 from tracer.modules.knowledge.domain.nodes import GraphNode
-from tracer.shared.identifiers import EvidenceId
+from tracer.platform.database.tenancy import every_tenant, work_for
+from tracer.shared.identifiers import EvidenceId, TenantId
 
 pytestmark = pytest.mark.integration
 
@@ -157,3 +161,35 @@ async def test_the_number_of_statements_does_not_grow_with_the_file(world: World
         await load(world, *stock({f"L{n}": amount for n in range(size)}), STOCK)
         needed.append(len(statements))
     assert max(needed) < 2 * min(needed)  # for eight times as many rows
+
+
+async def test_a_new_companys_names_can_be_searched_right_after_its_import(
+    newcomer: World, engine: AsyncEngine
+) -> None:
+    """PostgreSQL has counted the first company's rows and not yet the second one's. It then
+    compared each name once per supplier, 16 million times, and gave up after five seconds."""
+    container, other = newcomer.container, TenantId.new()
+
+    def suppliers(count: int) -> list[EntityRow]:
+        return [
+            EntityRow(type_key="SUPPLIER", key=f"S-{i}", name=f"Hanse Textiles Group {i}")
+            for i in range(count)
+        ]
+
+    await newcomer.load(suppliers(1000), [])
+    async with engine.begin() as connection:
+        await connection.execute(text("ANALYZE graph_node_aliases, graph_nodes"))
+    with every_tenant():
+        await container.ontology_registry.adopt_core(other, namespace="own", published_by="tests")
+    await container.access.create_tenant("Second", other)
+    work_for(other.value)
+    await container.master_data.run(
+        other, source_system="erp", entities=suppliers(4000), relations=[],
+        evidence=EvidenceId.new(),
+    )  # fmt: skip
+    began = perf_counter()
+    found = await container.entity_resolver.resolve(
+        other, Mention("Hanse Tetxiles Group 77", "SUPPLIER")
+    )
+    assert perf_counter() - began < 1
+    assert "Hanse Textiles Group 77" in {n.display_name for n in found.candidates}

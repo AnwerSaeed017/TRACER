@@ -1,0 +1,129 @@
+{
+  "context": {
+    "cases": 500,
+    "evidence_offered": 6933,
+    "evidence_shown": 2637,
+    "median_ms": 0.06,
+    "over_the_budget": 3,
+    "refused_because_facts_do_not_fit": 150,
+    "with_every_fact": 350
+  },
+  "graph": {
+    "400 orders": {
+      "codes_recognised_in_a_sentence": {
+        "as_written": 80,
+        "asked": 80,
+        "spaced": 80
+      },
+      "connections": 1720,
+      "import_seconds": 1.202,
+      "names_with_a_typing_mistake": {
+        "asked": 200,
+        "right_one_suggested": 195,
+        "suggested_first": 183,
+        "taken_without_asking": 0
+      },
+      "resolve_codes": {
+        "median_ms": 5.9,
+        "slowest_of_20_ms": 9.2
+      },
+      "things": 1162,
+      "walk": {
+        "connections_median": 45.0,
+        "median_ms": 20.3,
+        "slowest_of_20_ms": 34.7
+      }
+    },
+    "4000 orders": {
+      "codes_recognised_in_a_sentence": {
+        "as_written": 200,
+        "asked": 200,
+        "spaced": 200
+      },
+      "connections": 17200,
+      "import_seconds": 11.42,
+      "names_with_a_typing_mistake": {
+        "asked": 200,
+        "right_one_suggested": 197,
+        "suggested_first": 182,
+        "taken_without_asking": 0
+      },
+      "resolve_codes": {
+        "median_ms": 5.6,
+        "slowest_of_20_ms": 7.5
+      },
+      "things": 6652,
+      "walk": {
+        "connections_median": 420.0,
+        "median_ms": 76.4,
+        "slowest_of_20_ms": 213.1
+      }
+    }
+  },
+  "induction_percent_of_300_histories_with_a_claimed_rule": {
+    "20 cases": {
+      "no effect (60 % either way)": 1,
+      "strong effect (90 % instead of 50 %)": 35,
+      "weak effect (70 % instead of 60 %)": 3
+    },
+    "200 cases": {
+      "no effect (60 % either way)": 5,
+      "strong effect (90 % instead of 50 %)": 85,
+      "weak effect (70 % instead of 60 %)": 35
+    },
+    "60 cases": {
+      "no effect (60 % either way)": 3,
+      "strong effect (90 % instead of 50 %)": 76,
+      "weak effect (70 % instead of 60 %)": 10
+    }
+  },
+  "measured_at": "2026-12-31T17:12+00:00",
+  "memory": {
+    "asked": 100,
+    "episodes": 1000,
+    "median_ms": 25.3,
+    "right_one_first": 100,
+    "slowest_of_20_ms": 125.5
+  },
+  "ontology": {
+    "resolve": {
+      "median_ms": 1.3,
+      "slowest_of_20_ms": 2.5
+    },
+    "seconds_for_20000_things_checked": 0.072
+  },
+  "reasoning": {
+    "abduction, 8 signals": {
+      "median_ms": 0.3
+    },
+    "counterfactual, 40 orders": {
+      "median_ms": 7.6
+    },
+    "counterfactual, 400 orders": {
+      "median_ms": 751.3
+    },
+    "deduction, 40 orders": {
+      "median_ms": 0.8
+    },
+    "deduction, 400 orders": {
+      "median_ms": 8.2
+    }
+  },
+  "retrieval": {
+    "code_without_its_hyphen": {
+      "among_the_12_read": 8,
+      "asked": 100,
+      "first": 0
+    },
+    "exact_code": {
+      "among_the_12_read": 100,
+      "asked": 100,
+      "first": 100
+    },
+    "reports": 2000,
+    "search": {
+      "median_ms": 88.2,
+      "slowest_of_20_ms": 115.1
+    }
+  }
+}

@@ -66,7 +66,8 @@ def recall(
     limit: int,
 ) -> tuple[Recollection, ...]:
     """The most similar past cases, with the reason. Similar means: same kind, same cause and
-    the same parties; older episodes count for less (half after a year)."""
+    the same parties. Age counts for less and less, down to half: what happened at this port two
+    years ago says more than what happened last week at another one."""
     found = []
     for episode in episodes:
         because, score = [], 0.0
@@ -83,7 +84,7 @@ def recall(
         if not because:
             continue
         age_days = max(0.0, (now - episode.happened_at).total_seconds() / 86_400)
-        score *= 0.5 ** (age_days / _HALF_LIFE_DAYS)
+        score *= 0.5 + 0.5 * 0.5 ** (age_days / _HALF_LIFE_DAYS)
         found.append(Recollection(episode, round(score, 4), tuple(because)))
     found.sort(key=lambda r: (-r.similarity, str(r.episode.case_id)))
     return tuple(found[:limit])

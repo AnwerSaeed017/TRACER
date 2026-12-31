@@ -40,7 +40,8 @@ def tenant_scope(tenant_id: UUID) -> Iterator[None]:
 
 @contextmanager
 def every_tenant() -> Iterator[None]:
-    """For the operator's own tools (onboarding, publishing the core ontology), never a request."""
+    """For the operator's own tools (onboarding, publishing the core ontology) and for upkeep that
+    reads no rows, never for what a request asks."""
     with _scope(_EVERY_TENANT):
         yield
 

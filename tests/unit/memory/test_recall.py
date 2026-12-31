@@ -50,7 +50,17 @@ def test_the_most_alike_come_first_with_reasons() -> None:
 def test_old_episodes_fade() -> None:
     old = episode(happened_at=T0 - timedelta(days=365))
     [(_, new_score), (_, old_score)] = search(old, episode())
-    assert old_score == pytest.approx(new_score / 2, abs=1e-3)
+    assert old_score == pytest.approx(new_score * 3 / 4, abs=1e-3)
+
+
+def test_the_same_parties_long_ago_say_more_than_others_last_week() -> None:
+    here = episode(
+        happened_at=T0 - timedelta(days=730),
+        cause="weather",
+        entity_ids=frozenset({"port", "carrier"}),
+    )
+    elsewhere = episode(cause="weather", entity_ids=frozenset({"another port"}))
+    assert [e for e, _ in search(elsewhere, here, cause="unknown")] == [here, elsewhere]
 
 
 def test_not_knowing_the_cause_is_not_a_similarity() -> None:

@@ -293,7 +293,7 @@ One shared core for every customer; customers differ by **data**, not by code fo
 | Architecture | `tests/architecture/` | Import contracts hold |
 | Browser | `apps/web/e2e/` | A fresh Docker installation, one company per scenario; what a buyer does, by role |
 | Real ERP | `tests/connectors/` | `bash tests/connectors/trial.sh odoo` or `erpnext`: every operation twice and undone, then two full cases |
-| Evaluation | `tests/evaluation/` | `uv run python -m tests.evaluation`; costs model calls, not in CI |
+| Evaluation | `tests/evaluation/` | `uv run python -m tests.evaluation`; costs model calls, not in CI. The parts without a model: `uv run pytest tests/evaluation/parts.py -s` |
 
 - Test behaviour and failure paths, not implementation details. Every bug fix starts with a
   failing test.

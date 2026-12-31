@@ -37,6 +37,7 @@ from tracer.shared.errors import DomainError, InvalidValueError
 from tracer.shared.identifiers import EvidenceId, TenantId
 
 MAX_PROBLEMS: Final = 100
+MUCH: Final = 500  # new things and facts in one import
 
 # What it means that a complete list does not mention one of these any more.
 _ENDED: Final = {
@@ -112,6 +113,10 @@ class ImportLog(Protocol):
         """Source system -> when its last complete import started."""
         ...
 
+    async def much_is_new(self) -> None:
+        """So many rows were added that the database should count again before it plans queries."""
+        ...
+
 
 class MasterDataImport:
     def __init__(
@@ -146,6 +151,8 @@ class MasterDataImport:
         await self._state(tenant_id, source_system, relations, nodes, evidence, report)
         report.ended = len(gone.entities) or len(gone.sources)
         await self._end(tenant_id, source_system, gone, nodes, evidence)
+        if report.created >= MUCH:
+            await self._log.much_is_new()
         if freshness_of is not None:
             await self._log.completed(tenant_id, freshness_of or source_system, started)
         return report

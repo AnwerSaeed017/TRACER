@@ -45,7 +45,7 @@ class SqlAlchemyPassageStore:
             )
 
     async def by_words(self, tenant_id: TenantId, query: str, limit: int) -> list[Passage]:
-        # Any term may match (a question is not a phrase); more and rarer matches rank higher.
+        # Any term may match (a question is not a phrase); more matches rank higher.
         terms = list(dict.fromkeys(t.lower() for t in _TERM.findall(query)))[:MAX_TERMS]
         if not terms:
             return []

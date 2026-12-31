@@ -48,3 +48,16 @@ def test_never_exceeds_its_budget(texts: list[str], budget: int) -> None:
     context = compile_context(critical=[FACT], ranked=ranked, max_tokens=budget)
     assert estimate_tokens(context.text) <= budget
     assert context.omitted + len(context.sources) - 1 == len(texts)
+
+
+def test_the_note_about_what_is_left_out_fits_too() -> None:
+    evidence = [ContextItem("report " * 100, "d")]
+    for words in range(1, 120):  # until the facts alone are too long
+        facts = [ContextItem("late " * words, "graph")]
+        try:
+            context = compile_context(critical=facts, ranked=evidence, max_tokens=150)
+        except ContextOverflowError:
+            return
+        assert context.estimated_tokens <= 150
+        assert "1 less relevant" in context.text
+    raise AssertionError("the budget was never reached")

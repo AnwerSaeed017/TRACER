@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Case, Me } from "../api";
 import { useOpenDocument } from "../App";
 import { count, money, moment, words } from "../format";
@@ -14,8 +14,9 @@ import { Track } from "./Track";
 import { Why } from "./Why";
 
 export function CaseSheet({ id, me, onDecided }: { id: string; me: Me; onDecided: () => void }) {
+  const acted = useRef(0); // what somebody just decided shows within seconds
   const { data, error, set } = useApi<Case>(`/cases/${id}`, (c) =>
-    c.run === "waiting" || c.run === "done" ? 10 : 2,
+    (c.run === "waiting" || c.run === "done") && Date.now() - acted.current > 20_000 ? 10 : 2,
   );
   // The option whose consequences the time board shows; the proposed one unless chosen.
   const [preview, setPreview] = useState<string | null>(null);
@@ -28,6 +29,7 @@ export function CaseSheet({ id, me, onDecided }: { id: string; me: Me; onDecided
   const shown =
     options?.items.find((o) => o.strategy === (preview ?? proposal?.strategy)) ?? proposal ?? null;
   const decided = (next: Case) => {
+    acted.current = Date.now();
     set(next);
     setPreview(null);
     onDecided();

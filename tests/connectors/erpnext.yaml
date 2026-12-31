@@ -1,0 +1,47 @@
+# A real ERPNext and its connector next to the installation of ../../compose.yaml, for tests.connectors.erpnext
+services:
+  erpnext-db:
+    image: mariadb:10.6
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --skip-character-set-client-handshake
+    environment: { MYSQL_ROOT_PASSWORD: erpnext }
+    healthcheck: { test: mysqladmin ping --password=erpnext, interval: 3s, retries: 40 }
+
+  erpnext-redis:
+    image: redis:7-alpine
+
+  erpnext:
+    image: frappe/erpnext:v15
+    depends_on: { erpnext-db: { condition: service_healthy }, erpnext-redis: { condition: service_started } }
+    command:
+      - bash
+      - -c
+      - |
+        set -e
+        bench set-config -g db_host erpnext-db
+        for name in redis_cache redis_queue redis_socketio; do bench set-config -g $$name redis://erpnext-redis:6379; done
+        [ -d sites/acme.localhost ] || bench new-site --mariadb-user-host-login-scope=% --admin-password=admin \
+          --db-root-password=erpnext --install-app erpnext --set-default acme.localhost
+        exec env/bin/gunicorn --chdir=sites --bind=0.0.0.0:8000 --threads=4 --workers=2 --timeout=120 frappe.app:application
+    ports: ["127.0.0.1:8071:8000"]
+    healthcheck:
+      test: curl --fail --silent -H "Host:acme.localhost" http://127.0.0.1:8000/api/method/ping
+      start_period: 500s
+      interval: 5s
+
+  connector:
+    image: tracer
+    command: uvicorn --factory tracer.entrypoints.erpnext.app:create_connector --host 0.0.0.0 --port 8200
+    ports: ["127.0.0.1:8200:8200"]
+    environment:
+      ERPNEXT_URL: http://erpnext:8000
+      ERPNEXT_SITE: acme.localhost
+      ERPNEXT_COMPANY: Acme
+      ERPNEXT_KEY: ${ERPNEXT_KEY:-}
+      ERPNEXT_SECRET: ${ERPNEXT_SECRET:-}
+      SAME_PLACE: '{"Finished Goods - A": "Stores - A", "Work In Progress - A": "Stores - A"}'
+      CONNECTOR_TOKEN: ${CONNECTOR_TOKEN:?set CONNECTOR_TOKEN}
+      ASSUMED_SUPPLY: 300
+      ASSUMED_PRODUCTION: 100
+      CANCELLATION_PERCENT: 5
+      TRANSFER_COST: 4
+      TRANSFER_DAYS: 2

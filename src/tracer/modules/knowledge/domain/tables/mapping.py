@@ -41,6 +41,11 @@ _STATUS_OF: Final = {
 type _Meaning = frozenset[str]
 
 
+def unit_called(word: str) -> str | None:
+    """Our unit for a word as people write it: "Nos", "Stück", "kg"."""
+    return _UNIT_OF.get(folded(word))
+
+
 def _words(value: str) -> str:
     """ "Vendor_No" and "VendorNo" -> "vendor no" """
     apart = re.sub(r"(?<=[a-z]{2})(?=[A-Z])", " ", value)
@@ -131,7 +136,7 @@ class TableMapping:
         )
 
     def unit_of(self, word: str) -> str | None:
-        return self.units.get(word) or _UNIT_OF.get(folded(word))
+        return self.units.get(word) or unit_called(word)
 
     def status_of(self, word: str, choices: Collection[str]) -> str | None:
         if known := self.statuses.get(word):

@@ -1,19 +1,49 @@
 # Connecting TRACER to a company's systems
 
 For the team that runs the ERP, WMS and mail of a company that starts using TRACER. Nothing in
-TRACER's code changes per customer: everything below is data, settings and a small service on your
-side.
+TRACER's code changes per customer: everything below is data and settings.
 
-| Step | You provide | Typical source |
+```mermaid
+flowchart LR
+  subgraph company [Your systems]
+    lists[Any ERP: exported lists]
+    erp[Odoo or ERPNext]
+    own[Your own middleware]
+    mail[Mailbox, portal, carrier]
+  end
+  lists -- "by hand, then every night" --> tracer
+  erp <-- "connector, every 15 minutes" --> tracer
+  own <-- "JSON and three calls" --> tracer
+  mail -- "emails, signed reports" --> tracer
+  tracer[TRACER] -- "plan" --> person[A person approves]
+  person -- "documents in the ERP, or a list of what to enter" --> company
+```
+
+## Which way in
+
+| Your system | How your data comes in | How approved plans are carried out |
 |---|---|---|
-| 1. Tenant and people | names and roles | |
-| 2. Master data | suppliers, shipments, stock, orders | a nightly or hourly ERP export |
-| 3. News | emails or signed web requests | mailbox forwarding, carrier portal, TMS |
-| 4. Actions | three HTTP calls TRACER can make | middleware in front of ERP and WMS |
-| 5. Rules | approval limits, assumptions | operations and finance |
+| Odoo 18, ERPNext 15 | the connector that comes with TRACER | the same connector |
+| anything that exports lists: SAP, Dynamics, Oracle, NetSuite, Tally, Excel | lists as they are, in your language | by hand from the case; later through three calls |
+| your own middleware | one JSON format | three calls |
 
-Steps 1 to 3 are enough to see impact, causes and plans. Without step 4 nothing can be carried out:
-an approved plan stops and says which system is not connected. That is a good way to start.
+The ways can be combined, for example stock from a WMS list and orders from Odoo. SAP and the other
+systems in the second row were not tried themselves: their usual column names are known, and a person
+confirms every column once.
+
+## The first days
+
+| | Who | What | Needs |
+|---|---|---|---|
+| 1 | whoever runs TRACER | creates the company and a token for its administrator | section 1 |
+| 2 | administrator | says in which currency and time zone the company works, and who may approve what | *Rules* |
+| 3 | administrator | brings the first lists and confirms what each column is, or starts the connector | section 2 |
+| 4 | planner | reports a real case from last month and compares the answer with what was done | nothing more |
+| 5 | IT | lets the lists come every night, and forwards the mailbox | sections 2 and 3 |
+| later | IT | lets TRACER write the documents | section 4 |
+
+Three lists are enough for "who is hit, and how late?": **stock, open purchase orders, open customer
+orders**. Every other one adds a way out, and the page *Data* says which.
 
 ## 1. Tenant and people
 
@@ -27,7 +57,8 @@ tracer token issue --tenant <tenant id> --name "Petra" --role planner
 | `viewer` | read |
 | `planner` | report disruptions, plan again, choose another option, dismiss a case |
 | `approver` | also approve and turn down plans, up to the limit in the rules |
-| `admin` | also import master data and change the rules |
+| `admin` | also bring in data and change the rules |
+| `connector` | for a program: bring in data, nothing else |
 
 A token is shown once, stored only as a hash, and used as `Authorization: Bearer <token>`.
 
@@ -45,10 +76,38 @@ IDENTITY_PROVIDERS='[{"name": "acme", "label": "Acme", "tenant_id": "<tenant id>
 sign-in lasts 8 hours, so whoever leaves the company is out the next day at the latest. SAML is not
 supported.
 
-## 2. Master data
+## 2. Your data
 
-`tracer import file.json --tenant <id>`, or `POST /api/v1/master-data` with an admin's token. At most
-20,000 rows of each kind per file; send several files if you have more.
+### Lists
+
+In the web app under *Data*. Export the lists your people know, as Excel or CSV, and drop them there:
+products, sites, suppliers, stock, purchase orders, customer orders, supplier prices, bills of
+material, planned production, what else you could make, reservations.
+
+- Column names, dates, numbers and units stay as your system writes them: `Liefertermin`, `31.12.2026`,
+  `1.234,50`, `ST`. TRACER proposes which column is what, from the names and from what is in them.
+- You see the first lines as they were understood, and every line that cannot be used with the reason,
+  before anything is imported.
+- What you confirm is saved. The next file with these columns is read the same way.
+- With a language model, column names nobody listed are recognised more often. It sees names of columns
+  and what kind of values are in them, not the values. It only proposes.
+
+**Every night.** Create a token under *Data*, and let a scheduled job send the same exports:
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TRACER_TOKEN" --data-binary @stock.csv \
+  https://<your TRACER>/api/v1/tables/erp/stock
+```
+
+A list is complete: what it does not mention any more is over. If a file suddenly lacks most of what is
+known, it is refused, because that is usually a broken export. If it is right, add `?ends_most=true`.
+A new column is ignored; a missing one that was confirmed is an error. Watch the answer of the job:
+anything but 200 means that the old figures are still in use, and the case says how old they are.
+
+### One JSON format
+
+`POST /api/v1/master-data` with the token of a connector or an administrator, or `tracer import file.json
+--tenant <id>`. At most 20,000 rows of each kind per file; send several files if you have more.
 
 ```json
 {
@@ -110,7 +169,21 @@ supported.
   not considered").
 - When an order is delivered, send its `delivered_at`. *What worked* then compares what plans promised
   with what happened.
+- `"complete": [{"type": "INVENTORY_LOT", "relations": ["LOT_OF", "STORED_AT"]}]` says that this file names
+  everything there is of a type. What it leaves out is over.
 - `GET /api/v1/ontology` lists every type, relation and attribute, including your own extensions.
+
+**Boxes and pallets.** Give the product `box_contains` or `pallet_contains` (`{"amount": "24", "unit":
+"EACH"}`). Stock, orders and prices may then be in either; plans count in the product's own unit. Without
+it nothing is guessed: the line is left out and the case says why.
+
+**Made here.** `PRODUCT --MADE_FROM--> PRODUCT` is the recipe, `PRODUCTION_ORDER` (`planned_start`,
+`planned_finish`, `status`) with `PRODUCES`, `REQUIRES` and `MADE_AT` is what is planned, and `PRODUCT
+--MADE_AT--> WAREHOUSE` (`days`, `available_quantity`, `cost_per_unit`) is what could be made besides. A
+late component then delays what is made from it, and the orders that wait for that.
+
+**Calling off a purchase** is proposed only if the shipment has both a `cancellation_fee` (0 is an answer)
+and a `purchase_value`.
 
 **Keep it fresh.** Before anything is carried out, a plan is checked again on the newest data, so an
 old export leads to plans being refused or, worse, to stock that is no longer there. Hourly is a good
@@ -137,8 +210,8 @@ with the planner role can use *Report* in the web app.
 in your ERP. The goods are reserved in TRACER meanwhile, and the case closes when somebody confirms that
 everything is done. So a trial needs nothing but an export and a mailbox.
 
-**Then connect.** You build a small service (or a flow in your middleware) with three calls, and tell TRACER where it
-is with the `CONNECTORS` setting: one address for `erp`, one for `wms`; they may be the same service.
+**Then connect.** For Odoo and ERPNext the service exists, see below. For anything else you build a small one (or a
+flow in your middleware) with three calls. Tell TRACER where it is with the `CONNECTORS` setting: one address for `erp`, one for `wms`; they may be the same service.
 
 | Call | Answer |
 |---|---|
@@ -148,12 +221,17 @@ is with the `CONNECTORS` setting: one address for `erp`, one for `wms`; they may
 
 | Operation | System | Payload besides `quantity` and `unit` |
 |---|---|---|
-| `reserve_stock`, `release_stock` | WMS | `product`, `lot`, `order` |
-| `transfer_stock` | WMS | `product`, `lot`, `order`, `from_site`, `to_site` |
-| `allocate_inbound`, `release_inbound` | ERP | `product`, `shipment`, `order` |
+| `reserve_stock`, `release_stock` | WMS | `product`, `lot`, for whom |
+| `transfer_stock` | WMS | `product`, `lot`, for whom, `from_site`, `to_site` |
+| `allocate_inbound`, `release_inbound` | ERP | `product`, `shipment` or `from_production`, for whom |
 | `create_purchase_order` | ERP | `product`, `supplier`, `to_site` (where it is needed) |
+| `create_production_order` | ERP | `product`, `to_site` (where it is made) |
+| `cancel_purchase` | ERP | `shipment` (no quantity) |
 | `expedite_shipment` | ERP | `shipment` (no quantity) |
 | `notify_customer` | ERP | `order`, `new_date` (no quantity) |
+
+"For whom" is `order` for a customer order and `production` for a production order. A transfer without
+either is for a production that the same plan starts.
 
 Three rules make this safe:
 
@@ -163,8 +241,8 @@ Three rules make this safe:
    try later. After anything else TRACER does not guess: it asks with `GET` before it does anything
    more.
 3. **Undo what can be undone.** If a later action is refused, TRACER reverses the earlier ones.
-   `create_purchase_order`, `expedite_shipment` and `notify_customer` are never reversed, so they are
-   sent last.
+   `create_purchase_order`, `create_production_order`, `cancel_purchase`, `expedite_shipment` and
+   `notify_customer` are never reversed, so they are sent last.
 
 Releasing something that was never allocated is a success, not an error.
 
@@ -172,33 +250,47 @@ Releasing something that was never allocated is a success, not an error.
 (`POST /faults`), which is the best way to try your own error handling. A slow ERP is fine: set
 `CONNECTOR_TIMEOUT_SECONDS` up to 120.
 
-### Odoo 18
+### Odoo 18 and ERPNext 15
 
-This connector exists. It exports the master data and carries out all operations, and needs no add-on in
-Odoo:
+These connectors exist. Each exports the data and carries out all operations, from the same image:
 
 ```bash
 docker run --env-file odoo.env tracer \
   uvicorn --factory tracer.entrypoints.odoo.app:create_connector --host 0.0.0.0 --port 8200
 ```
 
-`src/tracer/entrypoints/odoo/app.py` lists the settings. Point both `erp` and `wms` in `CONNECTORS` to it.
+For ERPNext it is `tracer.entrypoints.erpnext.app:create_connector`. Point both `erp` and `wms` in
+`CONNECTORS` to it, and give it a token of the role `connector`. The settings are listed at the top of
+[connector.py](src/tracer/entrypoints/connector.py), [odoo/app.py](src/tracer/entrypoints/odoo/app.py) and
+[erpnext/app.py](src/tracer/entrypoints/erpnext/app.py). `GET /export` of the connector shows what it would
+send now; look at it before you give it an address to send to.
 
-| TRACER | Odoo |
-|---|---|
-| shipment, expected arrival | receipt, scheduled date |
-| reserve, release stock | reserved quantity of the delivery, with a note on it |
-| allocate, release inbound | *Allocation* on the receipt |
-| transfer, purchase | internal transfer, confirmed purchase order |
-| expedite, tell the customer | a to-do for the person in charge |
+| TRACER | Odoo | ERPNext |
+|---|---|---|
+| shipment, expected arrival | receipt, scheduled date | what is left of a purchase order, per date and warehouse |
+| reserve, release stock | reserved quantity of the delivery, with a note on it | stock reservation entry |
+| give arriving goods to an order | *Allocation* on the receipt | a task on the order: ERPNext has no document for it |
+| transfer | internal transfer | material request, for the warehouse to carry out |
+| purchase, call off a purchase | confirmed purchase order, cancelled order | submitted purchase order, cancelled order |
+| make | confirmed manufacturing order | submitted work order |
+| expedite, tell the customer | a to-do for the person in charge | a task |
 
-Odoo has no field for what a supplier can deliver, what a transfer costs or what sending a receipt faster
-costs. The first two are settings of the connector; expediting is not proposed. Deliveries in one step
-only (not pick, pack, ship). `bash tests/odoo/trial.sh` starts a real Odoo and shows the whole way.
+**What neither system has a field for** are settings of the connector: how much a supplier can deliver
+(`ASSUMED_SUPPLY`), how much more you can make (`ASSUMED_PRODUCTION`), what calling off a purchase costs
+(`CANCELLATION_PERCENT`), what a transfer costs. Left out, TRACER does not propose that way out and says so.
+
+**Odoo:** needs no add-on. Deliveries in one step only (not pick, pack, ship); one company.
+**ERPNext:** the connector adds one field to five document types when it first writes, so its user needs the
+role System Manager once. *Enable Stock Reservation* has to be on. Every warehouse is a place of its own
+unless `SAME_PLACE` says otherwise. One company per connector.
+
+`bash tests/connectors/trial.sh odoo` (or `erpnext`) starts the real system beside a new TRACER, carries out
+every operation twice, undoes it, and takes two disruptions from the report to the documents. With `down`
+at the end it removes everything again.
 
 ## 5. Rules
 
-In the web app under *Rules*, or `PATCH /api/v1/policy`: how much an approver may approve, from which
+In the web app under *Rules*, or `PATCH /api/v1/policy`: the currency and time zone of the company, how much an approver may approve, from which
 amount two people must agree, how long a plan stays valid, what a late day costs if the order does not
 say, how long a disruption is assumed to last if nobody knows, and the scenarios each plan is tested
 against. Every change is a new version, and every plan records the version it was made under.
@@ -217,9 +309,10 @@ against. Every change is a new version, and every plan records the version it wa
 
 ## Limits today
 
-- Goods are planned in counted units; conversion between units (a pallet of 40) is not used in plans.
-- No production planning: a late component does not delay the product it goes into.
-- What cancelling a purchase costs is not known to TRACER; it says that the purchase stands.
+- Production: it is known when components are there and how long making something takes, not whether a
+  machine or a shift is free. A planned production order is not split.
+- Plans count in one currency; other currencies need a rate in the rules.
+- Calling off a purchase means the whole purchase, not a part of it.
 - The keyword reader can be misled by text written to mislead it. It cannot do more than open a case: a
   person approves every plan.
-- Emails are read in English.
+- Emails are read in English. Lists can be in any language.

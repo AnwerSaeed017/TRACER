@@ -17,17 +17,21 @@ through the existing ERP/WMS and confirms the result.
    every fact has a source and a history.
 3. **Explains why**, by weighing quoted evidence for and against each possible cause. "Not
    established" is an answer.
-4. **Plans** with a constraint solver: a few options, each tested against several scenarios and
-   recalculated by independent code before anyone sees it.
+4. **Plans** with a constraint solver: move stock, buy elsewhere, make more, expedite, call off a late
+   purchase. A few options, each tested against several scenarios and recalculated by independent code
+   before anyone sees it. A late component delays what is made from it.
 5. **Asks** a person who is allowed to decide, for exactly this plan.
 6. **Carries it out** in the ERP and WMS once, also when an answer gets lost, and undoes it if a step
-   is refused.
+   is refused. Connectors for Odoo 18 and ERPNext 15 are included; without one, the case is a list of
+   what to enter.
 7. **Remembers** how it went, for the next similar case.
 
 A language model is optional. It reads signals from text and writes the summary; it never calculates,
 decides or sends anything, and its text is shown only if its numbers and sources check out.
 
-To connect a company's systems, see [INTEGRATION.md](INTEGRATION.md).
+A company starts with the lists its own system exports, in its own language; the page *Data* works out
+which column is what, and a person confirms it. [INTEGRATION.md](INTEGRATION.md) maps the whole way, from
+the first list to documents written in the ERP.
 
 ## Try it
 
@@ -174,7 +178,7 @@ uv run python -m tests.evaluation        # how good the answers are; uses the co
 # against running installations, with Docker; each starts from nothing
 node apps/web/e2e/environment.mjs && docker compose --env-file apps/web/e2e/.env --profile demo \
   up --build --detach --wait api worker simulator keycloak && npm --prefix apps/web run e2e
-bash tests/odoo/trial.sh                 # a disruption from the report to the documents in Odoo
+bash tests/connectors/trial.sh odoo      # or erpnext: from the report to the documents in the ERP
 uv run python -m tests.deployment load   # a large company and many readers; see the file
 ```
 

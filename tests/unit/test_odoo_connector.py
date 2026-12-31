@@ -1,22 +1,29 @@
-"""The parts of the Odoo connector that need no Odoo. tests/odoo tries the rest on a real one."""
+"""The parts of the Odoo connector that need no Odoo; tests/connectors tries the rest."""
 
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import Any
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
-from tracer.entrypoints.odoo import app as connector
+from tracer.entrypoints.connector import ConnectorSettings, Export, Measure, send
+from tracer.entrypoints.odoo.app import OdooSettings, create_connector
 from tracer.entrypoints.odoo.client import Odoo, OdooError
-from tracer.entrypoints.odoo.export import Known, each, export, product_keys
+from tracer.entrypoints.odoo.export import export, product_keys
 from tracer.entrypoints.odoo.operations import Operations
 
 NOW = datetime(2027, 1, 1, tzinfo=UTC)
 TOKEN = "connector-token-for-tests"
+EACH, KG = Measure("EACH"), Measure("KG")
+
+
+def known(**settings: Any) -> ConnectorSettings:
+    return ConnectorSettings(connector_token=SecretStr(TOKEN), **settings)
+
 
 ROWS: dict[str, list[dict[str, Any]]] = {
     "stock.warehouse": [{"id": 1, "code": "WH", "name": "Main"}],
@@ -25,6 +32,41 @@ ROWS: dict[str, list[dict[str, Any]]] = {
          "product_tmpl_id": [50, "Pump"]},
         {"id": 6, "default_code": "SAND", "name": "Sand", "uom_id": [2, "kg"],
          "product_tmpl_id": [60, "Sand"]},
+        {"id": 9, "default_code": "HOUR", "name": "Rent", "uom_id": [8, "Hours"],
+         "product_tmpl_id": [90, "Rent"]},
+    ],
+    # A carton of 24 is this company's own unit; hours are nothing that is kept in stock.
+    "uom.uom": [
+        {"id": 1, "category_id": [1, "Unit"], "factor_inv": 1.0},
+        {"id": 5, "category_id": [1, "Unit"], "factor_inv": 24.0},
+        {"id": 2, "category_id": [2, "Weight"], "factor_inv": 1.0},
+        {"id": 3, "category_id": [2, "Weight"], "factor_inv": 0.45359237},
+        {"id": 8, "category_id": [3, "Time"], "factor_inv": 1.0},
+    ],
+    "ir.model.data": [
+        {"id": 1, "name": "product_uom_unit", "res_id": 1},
+        {"id": 2, "name": "product_uom_kgm", "res_id": 2},
+        {"id": 3, "name": "product_uom_lb", "res_id": 3},
+        {"id": 4, "name": "product_uom_hour", "res_id": 8},
+    ],
+    "ir.model": [{"id": 1, "model": "mrp.production"}],
+    "mrp.production": [
+        {"id": 11, "name": "WH/MO/1", "state": "confirmed", "product_id": [5, "Pump"],
+         "product_qty": 10.0, "product_uom_qty": 10.0, "qty_produced": 4.0,
+         "date_start": "2027-01-10 08:00:00", "date_finished": "2027-01-12 08:00:00",
+         "picking_type_id": [1, "Manufacturing"]},
+    ],
+    "mrp.bom": [
+        {"id": 12, "product_tmpl_id": [50, "Pump"], "product_id": False, "product_qty": 2.0,
+         "product_uom_id": [1, "Units"], "produce_delay": 3, "picking_type_id": False},
+    ],
+    "mrp.bom.line": [
+        {"id": 13, "bom_id": [12, ""], "product_id": [6, "Sand"], "product_qty": 5.0,
+         "product_uom_id": [3, "lb"], "bom_product_template_attribute_value_ids": []},
+    ],
+    "purchase.order.line": [
+        {"id": 21, "order_id": [20, "P1"], "price_subtotal": 3200.0, "qty_received": 0.0,
+         "currency_id": [1, "USD"]},
     ],
     "stock.picking": [
         {"id": 7, "name": "WH/IN/1", "partner_id": [9, "Flow"], "state": "assigned",
@@ -48,9 +90,11 @@ ROWS: dict[str, list[dict[str, Any]]] = {
     ],
     "product.supplierinfo": [
         {"partner_id": [9, "Flow"], "product_id": False, "product_tmpl_id": [50, "Pump"],
-         "price": 80.0, "currency_id": [1, "USD"], "delay": 30, "min_qty": 100.0},
+         "price": 80.0, "currency_id": [1, "USD"], "delay": 30, "min_qty": 5.0,
+         "product_uom": [5, "Carton"]},
         {"partner_id": [9, "Flow"], "product_id": False, "product_tmpl_id": [50, "Pump"],
-         "price": 75.0, "currency_id": [1, "USD"], "delay": 30, "min_qty": 500.0},
+         "price": 75.0, "currency_id": [1, "USD"], "delay": 30, "min_qty": 50.0,
+         "product_uom": [5, "Carton"]},
     ],
 }  # fmt: skip
 
@@ -65,48 +109,78 @@ class SomeOdoo(Odoo):
     async def rows(self, model: str, domain: Sequence[Any], *fields: str) -> list[dict[str, Any]]:
         if model != "stock.move":
             return ROWS[model]
-        incoming = [
-            {"picking_id": [7, "WH/IN/1"], "product_id": [number, ""], "product_qty": 40.0}
-            for number in (5, 6)
-        ]
-        # A delivery in two parts: one reserved, one waiting for the receipt.
-        outgoing = [
-            {"sale_line_id": [3, ""], "product_id": [5, ""], "product_qty": q, "quantity": r}
-            for q, r in ((30.0, 30.0), (20.0, 0.0))
-        ]
-        return incoming if domain[0][0] == "picking_id" else outgoing
+        moves = {
+            "picking_id": [
+                {"picking_id": [7, "WH/IN/1"], "product_id": [number, ""], "product_qty": 40.0,
+                 "purchase_line_id": [21, "P1"]}
+                for number in (5, 6, 9)
+            ],
+            # A delivery in two parts: one reserved, counted in cartons, one waiting.
+            "sale_line_id": [
+                {"sale_line_id": [3, ""], "product_id": [5, ""], "product_qty": q,
+                 "product_uom_qty": q / 24, "quantity": r / 24}
+                for q, r in ((48.0, 48.0), (20.0, 0.0))
+            ],
+            "raw_material_production_id": [
+                {"raw_material_production_id": [11, ""], "product_id": [6, ""],
+                 "product_qty": 7.5, "product_uom_qty": 7.5, "quantity": 7.5},
+            ],
+        }  # fmt: skip
+        return moves[domain[0][0]]
 
 
 async def test_the_export_says_what_odoo_says() -> None:
-    file = await export(SomeOdoo(), NOW, known=Known(300, Decimal(4), 2))
+    file = await export(
+        SomeOdoo(), NOW,
+        known=known(assumed_supply=300, transfer_cost=4, transfer_days=2, cancellation_percent=10,
+                    assumed_production=50),
+    )  # fmt: skip
 
-    things = {(e["type"], e["key"]): e["attributes"] for e in file["entities"]}
+    things = {key: e["attributes"] for key, e in file.entities.items()}
     links = {(r["type"], r["from"]["key"], r["to"]["key"]): r["attributes"]
-             for r in file["relations"]}  # fmt: skip
+             for r in file.relations}  # fmt: skip
     assert things["SHIPMENT", "WH/IN/1"] == {
         "status": "planned",
         "planned_arrival": "2027-01-04T08:00:00Z",
         "expected_arrival": "2027-01-09T08:00:00Z",
+        "purchase_value": {"amount": "3200.00", "currency": "USD"},
+        "cancellation_fee": {"amount": "320.00", "currency": "USD"},
     }
     assert things["CUSTOMER_ORDER", "S1"]["promised_date"] == "2027-01-06T00:00:00Z"
     assert things["CUSTOMER_ORDER", "S0"]["delivered_at"] == "2026-12-22T10:00:00Z"
-    assert ("PRODUCT", "SAND") not in things  # kilograms: plans count pieces
-    assert links["REQUIRES", "S1", "P9"]["quantity"] == each(50)
-    assert links["ALLOCATES", "S1:P9", "P9@WH"]["quantity"] == each(30)
-    # 100 there, 90 reserved, 30 of them for sales orders: 60 are not TRACER's to give away.
-    assert links["LOT_OF", "P9@WH", "P9"]["quantity"] == each(40)
+    assert ("PRODUCT", "HOUR") not in things  # nothing that can be moved or bought in pieces
+    assert links["CARRIES", "WH/IN/1", "SAND"]["quantity"] == KG.amount(40)
+    assert links["REQUIRES", "S1", "P9"]["quantity"] == EACH.amount(68)
+    assert links["ALLOCATES", "S1:P9", "P9@WH"]["quantity"] == EACH.amount(48)
+    # 100 there, 90 reserved, 48 of them for sales orders: 42 are not TRACER's to give away.
+    assert links["LOT_OF", "P9@WH", "P9"]["quantity"] == EACH.amount(58)
     offer = links["SUPPLIES", "SUPPLIER-9", "P9"]
     assert offer["unit_price"] == {"amount": "80", "currency": "USD"}
-    assert offer["minimum_order"] == each(100)
+    assert offer["sold_in"] == {"amount": "24", "unit": "EACH"}
+    assert offer["minimum_order"] == EACH.amount(120)
     assert things["WAREHOUSE", "WH"]["transfer_days"] == 2
 
 
-async def test_what_odoo_cannot_know_is_left_out_not_guessed() -> None:
-    file = await export(SomeOdoo(), NOW, known=Known())
+async def test_what_is_made_and_from_what() -> None:
+    file = await export(SomeOdoo(), NOW, known=known(assumed_production=50))
+    links = {(r["type"], r["from"]["key"], r["to"]["key"]): r["attributes"]
+             for r in file.relations}  # fmt: skip
+    assert file.entities["PRODUCTION_ORDER", "WH/MO/1"]["attributes"]["status"] == "planned"
+    assert links["PRODUCES", "WH/MO/1", "P9"]["quantity"] == EACH.amount(6)  # 4 of 10 are ready
+    assert links["REQUIRES", "WH/MO/1", "SAND"]["quantity"] == KG.amount(7.5)
+    assert links["ALLOCATES", "WH/MO/1:SAND", "SAND@WH"]["quantity"] == KG.amount(7.5)
+    recipe = links["MADE_FROM", "P9", "SAND"]
+    assert recipe == {"quantity": {"amount": "5", "unit": "LB"}, "makes": EACH.amount(2)}
+    assert links["MADE_AT", "P9", "WH"] == {"days": 3, "available_quantity": EACH.amount(50)}
 
-    text = json.dumps(file)
+
+async def test_what_odoo_cannot_know_is_left_out_not_guessed() -> None:
+    file = await export(SomeOdoo(), NOW, known=known())
+
+    text = json.dumps(list(file.requests()))
     assert "available_quantity" not in text
     assert "transfer_cost" not in text
+    assert "cancellation_fee" not in text
 
 
 def test_a_reference_two_products_share_does_not_name_either() -> None:
@@ -122,11 +196,11 @@ def _client(monkeypatch: pytest.MonkeyPatch, answer: Any) -> TestClient:
         return str(answer)
 
     monkeypatch.setattr(Operations, "submit", submit)
-    settings = connector.ConnectorSettings(
+    settings = OdooSettings(
         odoo_url="http://odoo.test", odoo_database="d", odoo_login="l",
-        odoo_api_key="k", connector_token=TOKEN,
+        odoo_api_key=SecretStr("k"), connector_token=SecretStr(TOKEN),
     )  # fmt: skip
-    return TestClient(connector.create_connector(settings), raise_server_exceptions=False)
+    return TestClient(create_connector(settings), raise_server_exceptions=False)
 
 
 @pytest.mark.parametrize(
@@ -150,21 +224,32 @@ def test_tracer_hears_whether_it_happened(
     assert client.post("/operations", json=body, headers=headers).status_code == status
 
 
-async def test_things_are_sent_before_the_links_between_them(
+async def test_things_are_sent_before_links_and_complete_lists_in_one_piece(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(connector, "ROWS_PER_FILE", 2)
-    sent: list[tuple[int, int]] = []
+    monkeypatch.setattr("tracer.entrypoints.connector.ROWS_PER_REQUEST", 2)
+    sent: list[tuple[int, int, list[str]]] = []
 
     def tracer(request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content)
-        sent.append((len(body["entities"]), len(body["relations"])))
+        ends = [c["type"] for c in body.get("complete", [])]
+        sent.append((len(body["entities"]), len(body["relations"]), ends))
         return httpx2.Response(200, json={})
 
+    file = Export("odoo", complete={"SHIPMENT": ("CARRIES",), "ALLOCATION": (), "PORT": ()})
+    products = [file.entity("PRODUCT", str(i), "") for i in range(3)]
+    shipment = file.entity("SHIPMENT", "S", "")
+    file.relation("CARRIES", shipment, products[0], quantity=EACH.amount(1))
+    for i in range(3):
+        file.entity("PORT", str(i), "")  # more than fit in one request
     async with httpx2.AsyncClient(
         transport=httpx2.MockTransport(tracer), base_url="http://tracer.test"
     ) as client:
-        file = {"source_system": "odoo", "entities": [{}] * 3, "relations": [{}]}
-        await connector._send(client, file)
+        await send(client, file)
 
-    assert sent == [(2, 0), (1, 0), (0, 1)]
+    assert sent == [
+        (2, 0, []), (2, 0, []), (2, 0, []),  # products and ports
+        (1, 0, []),
+        (1, 1, ["SHIPMENT"]),
+        (0, 0, ["ALLOCATION"]),  # there are none left: also worth saying
+    ]  # fmt: skip

@@ -1,4 +1,4 @@
-# A real Odoo and its connector next to the installation of ../../compose.yaml, for tests.odoo.trial
+# A real Odoo and its connector next to the installation of ../../compose.yaml, for tests.connectors.odoo
 services:
   odoo-db:
     image: postgres:16
@@ -9,14 +9,14 @@ services:
     image: odoo:18
     depends_on: { odoo-db: { condition: service_healthy } }
     environment: { HOST: odoo-db, USER: odoo, PASSWORD: odoo }
-    command: odoo -d acme --without-demo=all -i sale_management,purchase,stock
+    command: odoo -d acme --without-demo=all -i sale_management,purchase,stock,mrp
     ports: ["127.0.0.1:8069:8069"]
     healthcheck:
       test: curl --fail --silent http://127.0.0.1:8069/web/health
       start_period: 180s
       interval: 5s
 
-  odoo-connector:
+  connector:
     image: tracer
     command: uvicorn --factory tracer.entrypoints.odoo.app:create_connector --host 0.0.0.0 --port 8200
     depends_on: { odoo: { condition: service_healthy } }
@@ -28,5 +28,7 @@ services:
       ODOO_API_KEY: admin # what Odoo gives a new database; it lives as long as the trial
       CONNECTOR_TOKEN: ${CONNECTOR_TOKEN:?set CONNECTOR_TOKEN}
       ASSUMED_SUPPLY: 300
+      ASSUMED_PRODUCTION: 100
+      CANCELLATION_PERCENT: 5
       TRANSFER_COST: 4
       TRANSFER_DAYS: 2

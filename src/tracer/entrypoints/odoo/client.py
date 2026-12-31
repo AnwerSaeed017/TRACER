@@ -5,12 +5,12 @@ from typing import Any, Final
 
 import httpx2
 
+from tracer.entrypoints.connector import RefusedError, Row
+
 MODULE: Final = "tracer"  # the namespace of the external ids this connector gives
 
-type Row = dict[str, Any]
 
-
-class OdooError(Exception):
+class OdooError(RefusedError):
     """Odoo answered, and the answer is no: nothing was changed."""
 
 

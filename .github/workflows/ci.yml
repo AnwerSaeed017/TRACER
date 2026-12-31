@@ -138,13 +138,17 @@ jobs:
       - if: failure()
         run: docker compose --env-file apps/web/e2e/.env logs api worker
 
-  odoo:
+  erp:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [odoo, erpnext]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - name: From a late receipt to the documents in a real Odoo
-        run: bash tests/odoo/trial.sh
+      - name: From a late receipt to the documents in the real system
+        run: bash tests/connectors/trial.sh ${{ matrix.system }}

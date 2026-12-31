@@ -24,7 +24,8 @@ lives in `decision_logs/`; this file is how the code is built.
 ```
 src/tracer/
   entrypoints/   how the outside world calls in: http/ (FastAPI), cli/, workers/; and what runs
-                 beside TRACER from the same image: odoo/ (connector), simulator/, demo/
+                 beside TRACER from the same image: odoo/ and erpnext/ (connectors; what they share
+                 is connector.py), simulator/, demo/
   bootstrap/     composition root: builds and wires every concrete object
   modules/       business capabilities, each: domain/ application/ adapters/
                  supply_chain ingestion knowledge retrieval memory reasoning decisioning
@@ -34,7 +35,8 @@ src/tracer/
                  domain errors, AggregateRoot/DomainEvent, health contract
 migrations/      Alembic revisions (0001_baseline.py, 0002_...)
 tests/           unit/ integration/ architecture/ evaluation/ (real models, run by hand),
-                 odoo/ (a real Odoo), deployment.py (a running installation from outside, load)
+                 connectors/ (a real Odoo, a real ERPNext), deployment.py (a running installation
+                 from outside, load)
 apps/web/        the web app: React + TypeScript, built into static files the API serves
 INTEGRATION.md   how a company connects its systems (its example is imported by a test)
 Dockerfile, compose.yaml   one image for API and worker; a trial with a simulated ERP
@@ -61,6 +63,10 @@ entrypoints -> bootstrap -> modules -> platform -> shared
 - **Hexagonal architecture.** The application layer defines ports (`typing.Protocol`);
   adapters implement them; `bootstrap/composition_root.py` is the only place that picks a
   concrete class. Never construct a collaborator inside a class.
+- **Complexity is part of the design.** Work over a company's data grows with its rows (n log n), not with
+  pairs of them: index by key once instead of searching a list inside a loop, batch what goes to the
+  database. Whoever writes such a function says its cost in the docstring and has measured it at two sizes.
+  Only the solver is allowed to be exponential, and it has a time limit.
 - **Interfaces at real boundaries only**: persistence, external systems, models, clock,
   anything a test needs to fake. A pure function does not get an interface.
 - **Cohesive modules.** Closely related small classes may share a file; split when a file
@@ -76,7 +82,7 @@ entrypoints -> bootstrap -> modules -> platform -> shared
   - Aggregates are small and reference other aggregates by typed id only.
   - Money is `Decimal` + currency; Quantity is `Decimal` + unit. Never `float`. No arithmetic
     across currencies or units; conversions are explicit (`ExchangeRate`, `convert_to`,
-    product-specific `PackagingConversion`). No implicit rounding.
+    `in_unit` with what a product's box or pallet holds). No implicit rounding.
   - Ids are typed (`SupplierId`, `ProductId`, ...); never pass a bare UUID or string.
   - Domain errors subclass `DomainError` and have messages written for a person.
 - **Patterns, used where they solve a problem:** Repository (per aggregate), Unit of Work,
@@ -172,6 +178,15 @@ One shared core for every customer; customers differ by **data**, not by code fo
   re-validate. Merges are explicit (who, why, evidence), never delete, and are reversed by
   `unmerge`; a merge locks both nodes. Link tables reference nodes by `(tenant_id, node_id)`.
 
+## A company's own tables (`knowledge/domain/tables`)
+
+- What can be read is a catalogue (`catalogue.py`); which column is what is the company's saved mapping.
+  A new system never needs code, at most a person who confirms its columns once.
+- Words in `words.py` are a head start for a proposal, never a rule. A model may suggest; it sees column
+  names and kinds of values, never values. A person confirms.
+- Ambiguity is asked, not guessed: `03/04/2027` and `1.234` need a decision, by the other values or a person.
+- A list is complete: what it no longer mentions ends. A list that suddenly lacks most is refused.
+
 ## Cases that meet each other
 
 - Goods an approved plan uses are **held** (`SupplyHolds`), acquired under a lock per source, in the
@@ -203,6 +218,8 @@ One shared core for every customer; customers differ by **data**, not by code fo
   (PROPOSED → VALIDATED → AWAITING_APPROVAL → APPROVED → EXECUTING →
   COMMITTED | FAILED | UNKNOWN → RECONCILING → COMMITTED | COMPENSATED) with idempotency
   keys and durable receipts. A timeout is UNKNOWN, never FAILED.
+- A connector stores the key of an action in the ERP's own database, in the same transaction as the document,
+  and refuses what it cannot do exactly. It is proven against the real system (`tests/connectors`).
 - Approval is bound to the exact plan version (hash). A changed plan is re-validated and
   re-approved.
 
@@ -275,7 +292,7 @@ One shared core for every customer; customers differ by **data**, not by code fo
 | Integration | `tests/integration/` | Real PostgreSQL via `TEST_DATABASE_URL` (name must end `_test`) |
 | Architecture | `tests/architecture/` | Import contracts hold |
 | Browser | `apps/web/e2e/` | A fresh Docker installation, one company per scenario; what a buyer does, by role |
-| Real ERP | `tests/odoo/` | `bash tests/odoo/trial.sh`: every operation twice and undone, then one full case |
+| Real ERP | `tests/connectors/` | `bash tests/connectors/trial.sh odoo` or `erpnext`: every operation twice and undone, then two full cases |
 | Evaluation | `tests/evaluation/` | `uv run python -m tests.evaluation`; costs model calls, not in CI |
 
 - Test behaviour and failure paths, not implementation details. Every bug fix starts with a

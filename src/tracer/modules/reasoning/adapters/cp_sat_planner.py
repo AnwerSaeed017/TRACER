@@ -35,7 +35,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, Decimal
-from typing import Final
+from typing import Any, Final
 
 from ortools.sat.python import cp_model
 
@@ -44,6 +44,8 @@ from tracer.modules.reasoning.domain.network import (
     Consumer,
     Disruption,
     Flow,
+    InboundShipment,
+    Lot,
     Network,
     Offer,
     Order,
@@ -179,28 +181,48 @@ def independent_parts(network: Network, disruption: Disruption) -> list[Network]
     for r in network.reservations:
         if r.order_id in consumers and r.lot_id in lots:
             join([lots[r.lot_id].product_id, *consumers[r.order_id].needs])
-    parts: dict[str, set[str]] = defaultdict(set)
-    for product in leader:
-        parts[find(product)].add(product)
-    needing: dict[str, list[Order]] = defaultdict(list)
+    # Every row goes to its part once: O(rows), however many parts there are.
+    part_of = {product: find(product) for product in leader}
+    orders, stock, offers, made, inbound, reserved, promised = (_by_part() for _ in range(7))
     for order in network.orders:
         if order.needs:
-            needing[find(next(iter(order.needs)))].append(order)
+            orders[part_of[next(iter(order.needs))]].append(order)
+    for rows, parts in (
+        (network.lots, stock),
+        (network.offers, offers),
+        (network.productions, made),
+        (network.promised, promised),
+    ):
+        for row in rows:
+            if row.product_id in part_of:
+                parts[part_of[row.product_id]].append(row)
+    for shipment in network.shipments:
+        carries: dict[str, dict[str, Decimal]] = defaultdict(dict)
+        for product, quantity in shipment.carries.items():
+            if product in part_of:
+                carries[part_of[product]][product] = quantity
+        for key, goods in carries.items():
+            inbound[key].append(replace(shipment, carries=goods))
+    for r in network.reservations:
+        if r.lot_id in lots and lots[r.lot_id].product_id in part_of:
+            reserved[part_of[lots[r.lot_id].product_id]].append(r)
     return [
         replace(
             network,
-            lots=tuple(lot for lot in network.lots if lot.product_id in products),
-            shipments=tuple(
-                replace(s, carries={p: q for p, q in s.carries.items() if p in products})
-                for s in network.shipments
-                if not products.isdisjoint(s.carries)
-            ),
-            orders=tuple(needing[key]),
-            offers=tuple(o for o in network.offers if o.product_id in products),
-            productions=tuple(p for p in network.productions if p.product_id in products),
+            lots=tuple(stock[key]),
+            reservations=tuple(reserved[key]),
+            shipments=tuple(inbound[key]),
+            orders=tuple(orders[key]),
+            offers=tuple(offers[key]),
+            productions=tuple(made[key]),
+            promised=tuple(promised[key]),
         )
-        for key, products in sorted(parts.items(), key=lambda part: len(needing[part[0]]))
+        for key in sorted(dict.fromkeys(part_of.values()), key=lambda k: len(orders[k]))
     ]
+
+
+def _by_part() -> dict[str, list[Any]]:
+    return defaultdict(list)
 
 
 def _digits(values: Iterable[Decimal]) -> int:
@@ -223,7 +245,6 @@ class _Model:
     ) -> None:
         self.model = cp_model.CpModel()
         self._network = network
-        self._disruption = disruption
         self._versions = [disruption.later(s.extra_days) for s in scenarios]
         self._offers = [
             o
@@ -231,6 +252,22 @@ class _Model:
             if o.supplier_id not in limits.excluded_suppliers | disruption.unavailable_suppliers
         ]
         self._productions = making_order(network.productions)
+        self._sites = {s.id: s for s in network.sites}
+        # What could serve a product, so that no order looks at the goods of another product.
+        self._lots_of: dict[str, list[Lot]] = defaultdict(list)
+        self._shipments_of: dict[str, list[InboundShipment]] = defaultdict(list)
+        self._productions_of: dict[str, list[Production]] = defaultdict(list)
+        self._offers_of: dict[str, list[Offer]] = defaultdict(list)
+        for lot in network.lots:
+            if lot.id not in disruption.unusable_lots:
+                self._lots_of[lot.product_id].append(lot)
+        for shipment in network.shipments:
+            for product in shipment.carries:
+                self._shipments_of[product].append(shipment)
+        for production in self._productions:
+            self._productions_of[production.product_id].append(production)
+        for offer in self._offers:
+            self._offers_of[offer.product_id].append(offer)
         self._per_unit = self._quantity_scales()
         self._wanted: dict[str, Decimal] = defaultdict(Decimal)
         for c in network.consumers.values():
@@ -339,13 +376,10 @@ class _Model:
     def _sources(self, to: Consumer, product: str, wanted: int) -> list[cp_model.IntVar]:
         """A quantity from everything that could serve this; each also decides how late it is."""
         network, now = self._network, self._network.now
-        sites = {s.id: s for s in network.sites}
         parts: list[cp_model.IntVar] = []
         from_plans = not isinstance(to, Production) or to.planned
-        for lot in network.lots:
-            if lot.product_id != product or lot.id in self._disruption.unusable_lots:
-                continue
-            site, days = sites[lot.site_id], 0
+        for lot in self._lots_of[product]:
+            site, days = self._sites[lot.site_id], 0
             away = to.site_id is not None and lot.site_id != to.site_id
             if away and site.transfer_cost_per_unit is None:
                 continue
@@ -355,8 +389,8 @@ class _Model:
                 self._spend.append(x * self._price(product, site.transfer_cost_per_unit.amount))
             self._arrives(to, product, SourceKind.LOT, lot.id, now + days * DAY)
             parts.append(x)
-        for shipment in network.shipments if from_plans else ():
-            if product not in shipment.carries or not _reaches(shipment.site_id, to.site_id):
+        for shipment in self._shipments_of[product] if from_plans else ():
+            if not _reaches(shipment.site_id, to.site_id):
                 continue
             parts.append(self._source(to, product, SourceKind.SHIPMENT, shipment.id, wanted))
             used = self.used[to.id, product, SourceKind.SHIPMENT, shipment.id]
@@ -365,18 +399,17 @@ class _Model:
                     arrival(network, version, shipment, expedited=e) for e in (False, True)
                 )
                 self._after(to, i, used, normal, self._fast.get(shipment.id), fast)
-        for m in self._productions if from_plans else ():
-            if m.product_id != product or m.id == to.id or not _reaches(m.site_id, to.site_id):
+        for m in self._productions_of[product] if from_plans else ():
+            if m.id == to.id or not _reaches(m.site_id, to.site_id):
                 continue
             parts.append(self._source(to, product, SourceKind.PRODUCTION, m.id, wanted))
             self._after_production(to, self.used[to.id, product, SourceKind.PRODUCTION, m.id], m)
-        for offer in self._offers:
-            if offer.product_id == product:
-                x = self._source(to, product, SourceKind.OFFER, offer.supplier_id, wanted)
-                self._bought[offer.supplier_id, product, to.site_id].append(x)
-                at = now + offer.lead_time_days * DAY
-                self._arrives(to, product, SourceKind.OFFER, offer.supplier_id, at)
-                parts.append(x)
+        for offer in self._offers_of[product]:
+            x = self._source(to, product, SourceKind.OFFER, offer.supplier_id, wanted)
+            self._bought[offer.supplier_id, product, to.site_id].append(x)
+            at = now + offer.lead_time_days * DAY
+            self._arrives(to, product, SourceKind.OFFER, offer.supplier_id, at)
+            parts.append(x)
         return parts
 
     def _source(

@@ -727,17 +727,23 @@ class Assembly:
         """A planned production another plan gave components to starts when that plan says, and
         what it makes is given out there."""
         theirs = {h.order_id for h in kept} | {h.source_id for h in kept}
-        taken = [p for p in network.productions if p.planned and p.id in theirs]
-        for p in taken:
-            self.notes.assume(f"{p.label} belongs to another recovery plan and is left alone")
-        return replace(network, productions=tuple(p for p in network.productions if p not in taken))
+        kept_here = []
+        for p in network.productions:
+            if p.planned and p.id in theirs:
+                self.notes.assume(f"{p.label} belongs to another recovery plan and is left alone")
+            else:
+                kept_here.append(p)
+        return replace(network, productions=tuple(kept_here))
 
     def _arrived_since(self, kept: Sequence[Hold]) -> list[Hold]:
         """What a plan bought or started comes back from the ERP as a shipment or a production
         order long before the hold ends. It is the same goods, promised already: hold it there."""
         made_by = {str(e.source_id): str(e.target_id) for e in self.edges["SENT_BY"]}
-        goods = [("shipment", e, made_by.get(str(e.source_id))) for e in self.edges["CARRIES"]]
-        goods += [("production", e, str(e.target_id)) for e in self.edges["PRODUCES"]]
+        goods: dict[tuple[str | None, str], list[tuple[str, Assertion]]] = defaultdict(list)
+        for e in self.edges["CARRIES"]:
+            goods[made_by.get(str(e.source_id)), str(e.target_id)].append(("shipment", e))
+        for e in self.edges["PRODUCES"]:
+            goods[str(e.target_id), str(e.target_id)].append(("production", e))
         found = []
         used: dict[SourceKey, Decimal] = defaultdict(Decimal)
         for hold in kept:
@@ -745,14 +751,9 @@ class Assembly:
             if hold.since is None or not (hold.kind == SourceKind.OFFER or started):
                 continue
             missing = hold.quantity
-            for kind, edge, source in goods:
+            for kind, edge in goods.get((hold.source_id, hold.product_id), ()):
                 node = self.graph.nodes.get(edge.source_id)
-                if (
-                    node is None
-                    or source != hold.source_id
-                    or str(edge.target_id) != hold.product_id
-                    or node.created_at < hold.since
-                ):
+                if node is None or node.created_at < hold.since:
                     continue
                 there = self._quantity(edge.properties["quantity"], edge.target_id, edge.source_id)
                 key = (kind, str(edge.source_id), hold.product_id)

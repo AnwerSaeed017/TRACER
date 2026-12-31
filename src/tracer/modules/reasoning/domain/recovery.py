@@ -8,6 +8,7 @@ An option is offered only if no other option is at least as good on all of: spen
 total cost, worst-case total cost (Pareto dominance). A person sees a handful, not a frontier.
 """
 
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -176,9 +177,12 @@ def decide_by(network: Network, disruption: Disruption, option: Option) -> datet
         for s in network.shipments
         if s.id in option.expedited
     ]
+    served: dict[str, list[str]] = defaultdict(list)  # production -> who gets what it makes
+    for flow in option.flows:
+        if flow.source is SourceKind.PRODUCTION:
+            served[flow.source_id].append(flow.order_id)
     for m in reversed(making_order(network.productions)):  # finished products first
-        ends = [needed[f.order_id] for f in option.flows
-                if f.source_id == m.id and f.order_id in needed]  # fmt: skip
+        ends = [needed[i] for i in served[m.id] if i in needed]
         if ends:
             needed[m.id] = min(ends) - m.takes
             if not m.planned:

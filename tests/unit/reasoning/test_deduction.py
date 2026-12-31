@@ -1,6 +1,7 @@
 """Deduction and counterfactuals on networks small enough to check by hand."""
 
 from decimal import Decimal
+from time import perf_counter
 
 from tests.networks import PUMP, day, lot, network, offer, order, shipment, usd
 from tracer.modules.reasoning.domain.counterfactual import attribute
@@ -106,3 +107,17 @@ def test_expediting_never_beats_the_original_plan_or_the_present() -> None:
     outcome = evaluate(world, Disruption({"S": 4}), flow, frozenset({"S"}))
     assert outcome.orders[0].complete_at == day(3)
     assert outcome.spend == usd(50)
+
+
+def test_a_product_everybody_orders_is_worked_out_in_one_pass() -> None:
+    """Every order looking at every lot again took ten seconds here instead of a tenth."""
+    many = range(5000)
+    world = network(
+        lots=tuple(lot(f"L{i}", 6) for i in many),
+        shipments=tuple(shipment(f"S{i}", 6, arrives=3) for i in many[::2]),
+        orders=tuple(order(f"O{i}", 8, due=4 + i % 9) for i in many),
+    )
+    began = perf_counter()
+    flows = net(world, NO_DISRUPTION)
+    assert perf_counter() - began < 3
+    assert sum(f.quantity for f in flows) == 5000 * 8

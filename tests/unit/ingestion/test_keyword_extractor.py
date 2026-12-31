@@ -1,9 +1,7 @@
 import pytest
 
-from tracer.modules.ingestion.adapters.email.keyword_extractor import (
-    KIND_RULES,
-    KeywordDisruptionExtractor,
-)
+from tracer.modules.ingestion.adapters.email.keyword_extractor import KeywordDisruptionExtractor
+from tracer.modules.ingestion.adapters.email.words import KIND_WORDS
 from tracer.modules.ingestion.domain.email import ParsedEmail
 from tracer.modules.ingestion.domain.report import ExternalReferences
 from tracer.modules.supply_chain.domain.values import DisruptionKind
@@ -24,7 +22,7 @@ def email(subject: str = "", body: str = "") -> ParsedEmail:
 
 def test_every_kind_the_extractor_emits_is_one_the_consumer_accepts() -> None:
     # The contract between ingestion's extractor and supply_chain's DisruptionKind.
-    assert {kind for kind, _ in KIND_RULES} <= {k.value for k in DisruptionKind}
+    assert {kind for kind, _ in KIND_WORDS} <= {k.value for k in DisruptionKind}
 
 
 @pytest.mark.parametrize(

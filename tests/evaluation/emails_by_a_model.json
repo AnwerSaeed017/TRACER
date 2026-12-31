@@ -1,0 +1,728 @@
+{
+ "de": [
+  {
+   "subject": "Verzögerung Ihrer Lieferung",
+   "body": "Aufgrund des aktuellen Streiks im Logistiksektor verzögert sich Ihre Sendung leider um 9 Tage. Wir tun unser Bestes, um die Ware so schnell wie möglich zuzustellen."
+  },
+  {
+   "subject": "Status Ihrer Sendung",
+   "body": "Leider hängt Ihre Lieferung derzeit beim Zoll fest, was zu einer Verzögerung von 5 Tagen führt. Wir stehen in Kontakt mit den Behörden und geben Ihnen Bescheid, sobald die Ware freigegeben wurde."
+  },
+  {
+   "subject": "Lieferverzug durch Unwetter",
+   "body": "Wegen des schweren Sturms in der Region müssen wir die Ankunft Ihrer Ware um zwei Wochen nach hinten verschieben. Wir bitten die Unannehmlichkeiten zu entschuldigen."
+  },
+  {
+   "subject": "Verspätung bei der Anlieferung",
+   "body": "Unser LKW hatte leider eine Panne auf der Strecke, weshalb sich die Lieferung um 2 Tage verzögert. Der Fahrer ist bereits unterwegs, sobald das Fahrzeug repariert ist."
+  },
+  {
+   "subject": "Wichtiger Hinweis zur Qualität",
+   "body": "Bei einer internen Prüfung haben wir festgestellt, dass eine Charge fehlerhaft ist. Bitte verwenden Sie diese Waren keinesfalls für Ihre Produktion."
+  },
+  {
+   "subject": "Qualitätsmängel festgestellt",
+   "body": "Unsere Qualitätskontrolle hat ergeben, dass die gelieferten Teile nicht den vereinbarten Spezifikationen entsprechen. Wir bitten Sie, die betroffenen Artikel zur Prüfung an uns zurückzusenden."
+  },
+  {
+   "subject": "Produktionsausfall",
+   "body": "Leider hat es in unserem Werk gebrannt, weshalb wir derzeit keine Lieferungen tätigen können. Wir informieren Sie, sobald wir einen Überblick über die Situation haben."
+  },
+  {
+   "subject": "Information zur Liefersituation",
+   "body": "Aufgrund unserer Insolvenz müssen wir den Lieferbetrieb mit sofortiger Wirkung einstellen. Wir bedauern diesen Schritt sehr."
+  },
+  {
+   "subject": "Hafenüberlastung",
+   "body": "Der Hafen ist aktuell völlig überlastet, weshalb die Schiffe auf die Entladung warten müssen. Wir rechnen mit einer entsprechenden Verzögerung bei Ihrer Ankunft."
+  },
+  {
+   "subject": "Hafensperrung",
+   "body": "Der Hafen wurde bis auf Weiteres komplett geschlossen. Wir können derzeit nicht absehen, wann der Betrieb wieder aufgenommen wird."
+  },
+  {
+   "subject": "Lieferfähigkeit",
+   "body": "Das gewünschte Produkt ist derzeit leider nicht auf Lager. Wir können aktuell nicht sagen, wann es wieder verfügbar sein wird."
+  },
+  {
+   "subject": "Rohstoffknappheit",
+   "body": "Aufgrund einer allgemeinen Rohstoffknappheit auf dem Markt können wir Ihre Bestellung derzeit nicht bedienen. Wir beobachten die Lage und melden uns bei Besserung."
+  },
+  {
+   "subject": "Rechnung zu Ihrer Bestellung",
+   "body": "Anbei erhalten Sie die Rechnung für Ihre letzte Lieferung. Bitte überweisen Sie den Betrag innerhalb der vereinbarten Frist."
+  },
+  {
+   "subject": "Versandbestätigung",
+   "body": "Wir freuen uns Ihnen mitzuteilen, dass alles pünktlich versendet wurde. Es gibt keinerlei Verzögerungen bei Ihrer Bestellung."
+  },
+  {
+   "subject": "Preisliste für das kommende Jahr",
+   "body": "Im Anhang finden Sie unsere neue Preisliste für das nächste Geschäftsjahr. Bei Fragen zu den Konditionen stehen wir Ihnen gerne zur Verfügung."
+  },
+  {
+   "subject": "Frohe Feiertage",
+   "body": "Vielen Dank für die angenehme Zusammenarbeit in diesem Jahr. Wir wünschen Ihnen und Ihrem Team ein frohes Fest und einen guten Rutsch ins neue Jahr."
+  }
+ ],
+ "fr": [
+  {
+   "subject": "Retard de livraison - Commande #4452",
+   "body": "Bonjour, nous sommes au regret de vous informer que votre expédition subira un retard de 9 jours. Une grève imprévue bloque actuellement nos opérations logistiques."
+  },
+  {
+   "subject": "Blocage douanier - Expédition #8892",
+   "body": "Votre marchandise est actuellement retenue en douane pour un contrôle de routine. Nous prévoyons un retard de 5 jours sur la date de livraison initiale."
+  },
+  {
+   "subject": "Avis de retard - Tempête",
+   "body": "En raison des conditions météorologiques extrêmes, le navire a dû modifier sa trajectoire. La livraison arrivera avec deux semaines de retard."
+  },
+  {
+   "subject": "Panne de véhicule - Livraison #1203",
+   "body": "Notre camion a subi une panne mécanique majeure sur la route. Nous faisons le nécessaire pour vous livrer avec 2 jours de retard."
+  },
+  {
+   "subject": "Alerte qualité - Lot #990",
+   "body": "Nous avons détecté un défaut sur une partie du lot expédié. Merci de ne surtout pas utiliser ces produits et de les isoler en attendant nos instructions."
+  },
+  {
+   "subject": "Non-conformité technique",
+   "body": "Suite à notre inspection qualité, il s'avère que les pièces ne respectent pas les spécifications techniques convenues. Nous devons procéder à un remplacement immédiat."
+  },
+  {
+   "subject": "Incident majeur - Usine",
+   "body": "Nous avons le regret de vous annoncer qu'un incendie a ravagé notre site de production. Nous sommes dans l'incapacité totale d'honorer votre commande."
+  },
+  {
+   "subject": "Situation financière",
+   "body": "Suite à notre dépôt de bilan, nous sommes contraints de cesser toutes nos livraisons avec effet immédiat. Nous vous prions de nous excuser pour ce désagrément."
+  },
+  {
+   "subject": "Congestion portuaire",
+   "body": "Le port est actuellement saturé et les navires attendent leur tour pour décharger. Votre cargaison subira malheureusement un délai d'attente supplémentaire."
+  },
+  {
+   "subject": "Fermeture du port",
+   "body": "Nous vous informons que le port est fermé jusqu'à nouvel ordre pour des raisons de sécurité. Nous reviendrons vers vous dès que la situation sera rétablie."
+  },
+  {
+   "subject": "Rupture de stock",
+   "body": "Le produit demandé est actuellement en rupture de stock totale. Nous n'avons aucune visibilité sur la date de réapprovisionnement pour le moment."
+  },
+  {
+   "subject": "Pénurie de matières premières",
+   "body": "Le marché mondial fait face à une pénurie sévère de matières premières. Cela impacte directement notre capacité à produire vos commandes dans les délais habituels."
+  },
+  {
+   "subject": "Facture #INV-2023-001",
+   "body": "Veuillez trouver ci-jointe la facture correspondant à votre dernière commande. Nous vous remercions de bien vouloir procéder au règlement sous 30 jours."
+  },
+  {
+   "subject": "Confirmation d'expédition",
+   "body": "Nous vous confirmons que tout a été expédié dans les temps. Aucun retard n'est à prévoir pour cette livraison."
+  },
+  {
+   "subject": "Tarifs 2024",
+   "body": "Vous trouverez en pièce jointe notre nouvelle grille tarifaire pour l'année prochaine. N'hésitez pas à nous contacter pour toute question."
+  },
+  {
+   "subject": "Meilleurs vœux",
+   "body": "Nous tenions à vous remercier pour notre excellente collaboration cette année. Toute l'équipe vous souhaite d'excellentes fêtes de fin d'année."
+  }
+ ],
+ "es": [
+  {
+   "subject": "Retraso en su pedido por huelga",
+   "body": "Le informamos que su envío se retrasará nueve días debido a una huelga en el sector logístico. Lamentamos los inconvenientes que esto pueda causar en su planificación."
+  },
+  {
+   "subject": "Retención en aduanas",
+   "body": "Su mercancía está retenida en aduanas y estimamos un retraso de cinco días en la entrega. Estamos haciendo todo lo posible para agilizar los trámites."
+  },
+  {
+   "subject": "Aviso de demora por condiciones climáticas",
+   "body": "Debido a la fuerte tormenta que ha afectado la ruta, el envío llegará con dos semanas de retraso. Agradecemos su paciencia ante esta situación de fuerza mayor."
+  },
+  {
+   "subject": "Incidencia con el transporte",
+   "body": "El camión que transportaba su pedido ha sufrido una avería mecánica. La entrega se retrasará dos días mientras resolvemos el problema técnico."
+  },
+  {
+   "subject": "Aviso urgente sobre lote defectuoso",
+   "body": "Hemos detectado que los productos del lote 452 son defectuosos. Por favor, no los utilice bajo ninguna circunstancia y espere nuestras instrucciones para la devolución."
+  },
+  {
+   "subject": "Resultado de inspección de calidad",
+   "body": "Tras realizar una inspección, hemos confirmado que las piezas recibidas no cumplen con las especificaciones técnicas acordadas. Procederemos a retirar el material de inmediato."
+  },
+  {
+   "subject": "Notificación de fuerza mayor",
+   "body": "Lamentamos informarles que nuestra fábrica ha sufrido un incendio grave. Debido a esto, no podremos realizar las entregas pendientes hasta nuevo aviso."
+  },
+  {
+   "subject": "Comunicado importante sobre suministros",
+   "body": "Debido a nuestra actual situación de insolvencia, nos vemos obligados a detener todas las entregas de forma inmediata. Sentimos mucho los problemas que esto les pueda ocasionar."
+  },
+  {
+   "subject": "Congestión en el puerto",
+   "body": "El puerto presenta una alta congestión y los barcos están esperando turno para descargar. Esto afectará inevitablemente la fecha de llegada de su mercancía."
+  },
+  {
+   "subject": "Cierre temporal del puerto",
+   "body": "Le notificamos que el puerto ha sido cerrado hasta nuevo aviso por motivos operativos. Les mantendremos informados sobre cualquier novedad en cuanto se reanude la actividad."
+  },
+  {
+   "subject": "Rotura de stock",
+   "body": "El producto solicitado se encuentra actualmente sin existencias. Lamentablemente, no tenemos una fecha confirmada de reposición por parte de fábrica."
+  },
+  {
+   "subject": "Escasez de materia prima",
+   "body": "Existe una escasez generalizada de la materia prima necesaria para su pedido en todo el mercado. Estamos buscando alternativas, pero la producción se verá afectada."
+  },
+  {
+   "subject": "Envío de factura",
+   "body": "Adjunto encontrará la factura correspondiente a su último pedido. Quedamos a su disposición para cualquier duda sobre el pago."
+  },
+  {
+   "subject": "Confirmación de envío puntual",
+   "body": "Le confirmamos que su pedido ha sido enviado según lo previsto. No existe ningún retraso y debería recibirlo en la fecha acordada."
+  },
+  {
+   "subject": "Nueva lista de precios",
+   "body": "Adjuntamos la lista de precios actualizada para el próximo año. Estos valores entrarán en vigor a partir del 1 de enero."
+  },
+  {
+   "subject": "Agradecimiento y felices fiestas",
+   "body": "Queremos agradecerles por la excelente colaboración durante este año. Les deseamos unas felices fiestas y un próspero año nuevo."
+  }
+ ],
+ "it": [
+  {
+   "subject": "Aggiornamento spedizione ordine 4452",
+   "body": "Purtroppo dobbiamo informarvi che la consegna subirà un ritardo di 9 giorni. A causa di uno sciopero improvviso del personale logistico, le operazioni sono completamente bloccate."
+  },
+  {
+   "subject": "Ritardo sdoganamento merce",
+   "body": "Vi comunichiamo che la vostra merce è attualmente ferma in dogana per controlli di routine. Prevediamo un ritardo di circa 5 giorni rispetto alla data di consegna inizialmente concordata."
+  },
+  {
+   "subject": "Avviso ritardo causa maltempo",
+   "body": "A causa della violenta tempesta che ha colpito la nostra zona, le attività di carico sono state sospese. La spedizione arriverà con due settimane di ritardo rispetto al previsto."
+  },
+  {
+   "subject": "Problemi tecnici trasporto",
+   "body": "Il camion incaricato della vostra consegna ha avuto un guasto meccanico lungo il tragitto. La merce arriverà con 2 giorni di ritardo, ci scusiamo per l'inconveniente."
+  },
+  {
+   "subject": "Segnalazione difetto di produzione",
+   "body": "Abbiamo riscontrato un difetto nel lotto numero 882. Vi preghiamo di non utilizzare assolutamente questi componenti e di metterli da parte in attesa di istruzioni."
+  },
+  {
+   "subject": "Esito controllo qualità",
+   "body": "Durante l'ispezione finale abbiamo notato che alcuni pezzi non rispettano le specifiche tecniche richieste. Dobbiamo procedere con una nuova produzione per garantire la conformità."
+  },
+  {
+   "subject": "Comunicazione urgente - Incendio stabilimento",
+   "body": "Siamo spiacenti di informarvi che un grave incendio ha colpito il nostro stabilimento principale. Al momento non siamo in grado di evadere il vostro ordine."
+  },
+  {
+   "subject": "Comunicazione importante sulla fornitura",
+   "body": "A causa di una grave crisi finanziaria, la nostra azienda è in stato di insolvenza. Siamo costretti a interrompere immediatamente tutte le consegne in corso."
+  },
+  {
+   "subject": "Congestione portuale",
+   "body": "Il porto di arrivo è attualmente congestionato e le navi sono in attesa di poter scaricare. Prevediamo che la vostra merce subirà dei rallentamenti significativi."
+  },
+  {
+   "subject": "Chiusura operativa porto",
+   "body": "Vi informiamo che il porto è stato chiuso fino a data da destinarsi per motivi di sicurezza. Non appena avremo aggiornamenti sulla riapertura, vi contatteremo subito."
+  },
+  {
+   "subject": "Disponibilità prodotto",
+   "body": "Purtroppo l'articolo richiesto è attualmente esaurito. Al momento non abbiamo una data certa per il ripristino delle scorte, vi terremo aggiornati."
+  },
+  {
+   "subject": "Carenza materie prime",
+   "body": "Il mercato sta affrontando una grave carenza di materie prime che sta bloccando la nostra produzione. Non siamo in grado di garantire i tempi di consegna abituali."
+  },
+  {
+   "subject": "Invio fattura ordine 9921",
+   "body": "In allegato trovate la fattura relativa alla fornitura consegnata la scorsa settimana. Restiamo a disposizione per qualsiasi chiarimento in merito."
+  },
+  {
+   "subject": "Conferma spedizione puntuale",
+   "body": "Vi confermiamo che la merce è stata spedita regolarmente oggi. Non ci sono ritardi e il carico arriverà a destinazione entro i tempi previsti."
+  },
+  {
+   "subject": "Listino prezzi 2025",
+   "body": "Come concordato, vi inviamo in allegato il nuovo listino prezzi valido per il prossimo anno. Speriamo che le nuove condizioni siano di vostro gradimento."
+  },
+  {
+   "subject": "Auguri e ringraziamenti",
+   "body": "Volevamo ringraziarvi per l'ottima collaborazione avuta durante tutto l'anno. Cogliamo l'occasione per augurare a tutto il vostro team buone feste."
+  }
+ ],
+ "pt": [
+  {
+   "subject": "Atraso no envio - Pedido 4452",
+   "body": "Infelizmente, devido a uma greve geral no setor de transportes, sua carga sofrerá um atraso de 9 dias. Estamos monitorando a situação de perto para garantir que tudo chegue em segurança assim que as atividades forem retomadas."
+  },
+  {
+   "subject": "Retenção alfandegária - Carga 889",
+   "body": "Informamos que sua mercadoria está retida na alfândega para inspeção de rotina. Prevemos um atraso de 5 dias na entrega final, mas já estamos providenciando a documentação necessária para liberar o quanto antes."
+  },
+  {
+   "subject": "Atualização sobre o envio 102",
+   "body": "Devido à tempestade severa que atingiu a região portuária, as operações foram suspensas. Por conta disso, a entrega do seu pedido será postergada em duas semanas."
+  },
+  {
+   "subject": "Problema logístico - Pedido 773",
+   "body": "O caminhão responsável pela sua entrega teve uma falha mecânica grave no trajeto. Já estamos providenciando outro veículo, mas a entrega sofrerá um atraso de 2 dias."
+  },
+  {
+   "subject": "Aviso importante de qualidade",
+   "body": "Identificamos um defeito de fabricação em um dos lotes enviados recentemente. Por favor, não utilize esses itens e aguarde nossas instruções para a devolução e substituição imediata."
+  },
+  {
+   "subject": "Relatório de inspeção - Lote 55",
+   "body": "Após uma inspeção rigorosa, constatamos que as peças do lote atual não atendem às especificações técnicas acordadas. Vamos providenciar a reposição correta o mais rápido possível."
+  },
+  {
+   "subject": "Comunicado urgente - Fornecedor",
+   "body": "Lamentamos informar que nossa fábrica sofreu um incêndio de grandes proporções ontem à noite. Devido a esse incidente, não teremos condições de realizar a entrega do seu pedido."
+  },
+  {
+   "subject": "Situação financeira da empresa",
+   "body": "Devido a um processo de insolvência, fomos obrigados a interromper todas as nossas operações e entregas. Pedimos desculpas pelo transtorno e orientamos que entre em contato com nosso departamento jurídico."
+  },
+  {
+   "subject": "Congestionamento no Porto de Santos",
+   "body": "O porto está operando com capacidade reduzida devido a um congestionamento extremo. Os navios estão aguardando na fila para atracar, o que impactará o prazo de entrega da sua carga."
+  },
+  {
+   "subject": "Fechamento do terminal portuário",
+   "body": "Recebemos a notícia de que o porto foi fechado por tempo indeterminado devido a problemas operacionais graves. Manteremos você informado assim que tivermos uma nova previsão de reabertura."
+  },
+  {
+   "subject": "Indisponibilidade de produto",
+   "body": "O item solicitado está fora de estoque e, no momento, não temos uma previsão de reposição por parte do fabricante. Assim que tivermos uma data confirmada, entraremos em contato."
+  },
+  {
+   "subject": "Escassez de matéria-prima",
+   "body": "Estamos enfrentando uma escassez generalizada de matéria-prima no mercado, o que está afetando nossa linha de produção. Infelizmente, não conseguiremos atender ao seu pedido no prazo estipulado."
+  },
+  {
+   "subject": "Envio de fatura - Pedido 992",
+   "body": "Segue em anexo a fatura referente ao seu último pedido. Por favor, verifique os dados e nos confirme o recebimento."
+  },
+  {
+   "subject": "Confirmação de envio",
+   "body": "Gostaria de confirmar que todos os itens foram despachados conforme o cronograma original. Não há qualquer atraso e a carga deve chegar dentro do prazo previsto."
+  },
+  {
+   "subject": "Tabela de preços 2025",
+   "body": "Estamos enviando em anexo a nossa nova tabela de preços para o próximo ano. Caso tenha alguma dúvida sobre os valores, nossa equipe comercial está à disposição."
+  },
+  {
+   "subject": "Boas festas e agradecimento",
+   "body": "Gostaríamos de agradecer pela excelente parceria ao longo deste ano. Desejamos a você e toda a sua equipe ótimas festas e um excelente ano novo."
+  }
+ ],
+ "nl": [
+  {
+   "subject": "Vertraging zending door staking",
+   "body": "Helaas moeten we melden dat uw zending 9 dagen vertraging oploopt door een onverwachte staking bij de vervoerder. We doen ons best om de goederen zo snel mogelijk bij u te krijgen zodra het werk wordt hervat."
+  },
+  {
+   "subject": "Update douaneafhandeling",
+   "body": "Uw zending ligt momenteel vast bij de douane voor een extra controle. Hierdoor zal de levering 5 dagen later plaatsvinden dan gepland."
+  },
+  {
+   "subject": "Vertraging door noodweer",
+   "body": "Vanwege de zware storm op zee is ons schip genoodzaakt uit te wijken. De verwachte aankomstdatum verschuift hierdoor met twee weken."
+  },
+  {
+   "subject": "Problemen met transport",
+   "body": "Onze vrachtwagen heeft onderweg pech gekregen en staat momenteel bij de garage. De levering zal hierdoor 2 dagen vertraging oplopen."
+  },
+  {
+   "subject": "Belangrijke melding over batch 402",
+   "body": "Bij een interne controle bleek dat de goederen uit batch 402 defect zijn. Gebruik deze producten alstublieft niet en wacht op onze instructies voor retourzending."
+  },
+  {
+   "subject": "Kwaliteitscontrole onderdelen",
+   "body": "Onze kwaliteitsafdeling heeft geconstateerd dat de geleverde onderdelen niet voldoen aan de afgesproken specificaties. We verzoeken u de zending apart te houden voor inspectie."
+  },
+  {
+   "subject": "Noodbericht: brand in fabriek",
+   "body": "Door een verwoestende brand in onze fabriek kunnen wij momenteel niet produceren. Helaas zijn wij genoodzaakt alle leveringen tot nader order te staken."
+  },
+  {
+   "subject": "Informatie over leveringen",
+   "body": "Vanwege onze huidige insolventie zijn wij helaas genoodzaakt per direct alle leveringen stop te zetten. Onze excuses voor het ongemak."
+  },
+  {
+   "subject": "Congestie in de haven",
+   "body": "De haven kampt momenteel met enorme drukte, waardoor schepen langer moeten wachten om te lossen. Uw zending zal hierdoor helaas vertraging oplopen."
+  },
+  {
+   "subject": "Haven gesloten",
+   "body": "De havenautoriteiten hebben besloten de haven tot nader order volledig te sluiten. Wij houden u op de hoogte zodra er meer bekend is over de hervatting van het verkeer."
+  },
+  {
+   "subject": "Voorraadstatus",
+   "body": "Het door u bestelde product is momenteel volledig uitverkocht. Op dit moment kunnen wij helaas nog geen indicatie geven wanneer de voorraad weer aangevuld zal zijn."
+  },
+  {
+   "subject": "Tekort aan grondstoffen",
+   "body": "Er is momenteel een groot tekort aan de benodigde grondstoffen op de wereldmarkt. Hierdoor kunnen wij uw bestelling helaas niet op tijd uitleveren."
+  },
+  {
+   "subject": "Factuur voor uw administratie",
+   "body": "In de bijlage vindt u de factuur voor de onlangs geleverde goederen. Wij verzoeken u vriendelijk deze binnen de gestelde termijn te voldoen."
+  },
+  {
+   "subject": "Status update zending",
+   "body": "Wij bevestigen dat alles volgens planning is verzonden. Er is geen sprake van vertraging en u kunt de goederen op de afgesproken datum verwachten."
+  },
+  {
+   "subject": "Prijslijst 2025",
+   "body": "Bijgaand ontvangt u onze nieuwe prijslijst voor het komende jaar. Mocht u vragen hebben over de wijzigingen, dan horen wij dat graag."
+  },
+  {
+   "subject": "Fijne feestdagen",
+   "body": "Wij willen u hartelijk danken voor de prettige samenwerking van het afgelopen jaar. Wij wensen u en uw team fijne feestdagen en een voorspoedig nieuwjaar."
+  }
+ ],
+ "pl": [
+  {
+   "subject": "Opóźnienie dostawy - strajk w porcie",
+   "body": "Niestety muszę poinformować, że z powodu trwającego strajku pracowników portu, Państwa przesyłka dotrze z dziewięciodniowym opóźnieniem. Robimy wszystko, co w naszej mocy, aby przyspieszyć proces po zakończeniu protestów."
+  },
+  {
+   "subject": "Problem z odprawą celną",
+   "body": "Informuję, że Państwa towar został zatrzymany przez urząd celny do dodatkowej kontroli. Spodziewamy się, że dostawa opóźni się o około pięć dni roboczych."
+  },
+  {
+   "subject": "Zmiana terminu dostawy - warunki pogodowe",
+   "body": "Ze względu na gwałtowne sztormy na trasie statku, musieliśmy zmienić harmonogram rejsu. Dostawa dotrze do Państwa z dwutygodniowym opóźnieniem."
+  },
+  {
+   "subject": "Awaria pojazdu",
+   "body": "Nasz samochód dostawczy uległ awarii na trasie, co wymusiło przeładunek towaru. Dostawa będzie opóźniona o dwa dni, za co bardzo przepraszamy."
+  },
+  {
+   "subject": "Wada jakościowa partii towaru",
+   "body": "Podczas kontroli wykryliśmy wadę w jednej z partii produktów. Prosimy o nieużywanie tych towarów i odłożenie ich do zwrotu."
+  },
+  {
+   "subject": "Niezgodność części ze specyfikacją",
+   "body": "Nasza kontrola jakości wykazała, że dostarczone części nie spełniają wymagań technicznych zawartych w specyfikacji. Wstrzymujemy dalsze wysyłki do czasu wyjaśnienia sprawy."
+  },
+  {
+   "subject": "Pożar w zakładzie produkcyjnym",
+   "body": "Z przykrością informuję, że w naszej fabryce wybuchł pożar, który uniemożliwił dalszą produkcję. W tej sytuacji nie jesteśmy w stanie zrealizować Państwa zamówienia."
+  },
+  {
+   "subject": "Wstrzymanie dostaw - sytuacja finansowa",
+   "body": "Z powodu naszej niewypłacalności zmuszeni jesteśmy z przykrością wstrzymać wszystkie bieżące dostawy. Prosimy o kontakt z naszym działem prawnym w celu ustalenia dalszych kroków."
+  },
+  {
+   "subject": "Zatory w porcie",
+   "body": "Obecnie w porcie panuje ogromne zatłoczenie, a statki muszą czekać w kolejce na rozładunek. Wpłynie to niestety na terminowość Państwa dostawy."
+  },
+  {
+   "subject": "Zamknięcie portu",
+   "body": "Otrzymaliśmy informację, że port został zamknięty do odwołania z przyczyn technicznych. Nie jesteśmy w stanie określić, kiedy Państwa towar zostanie odprawiony."
+  },
+  {
+   "subject": "Brak towaru w magazynie",
+   "body": "Niestety dany produkt jest obecnie niedostępny w naszym magazynie. W tej chwili nie jesteśmy w stanie określić daty ponownej dostępności."
+  },
+  {
+   "subject": "Niedobór surowców na rynku",
+   "body": "Na rynku występuje obecnie dotkliwy brak surowców niezbędnych do produkcji Państwa zamówienia. Sytuacja jest trudna i wpływa na nasze moce przerobowe."
+  },
+  {
+   "subject": "Faktura za zamówienie",
+   "body": "W załączniku przesyłam fakturę za ostatnią dostawę. Proszę o sprawdzenie dokumentu i dokonanie płatności w terminie."
+  },
+  {
+   "subject": "Potwierdzenie wysyłki",
+   "body": "Informuję, że wszystko zostało wysłane zgodnie z planem. Nie przewidujemy żadnych opóźnień w dostawie."
+  },
+  {
+   "subject": "Cennik na przyszły rok",
+   "body": "Przesyłam w załączniku zaktualizowany cennik obowiązujący od przyszłego roku. Zachęcam do zapoznania się z nowymi stawkami."
+  },
+  {
+   "subject": "Podziękowania i życzenia świąteczne",
+   "body": "Dziękujemy za dotychczasową owocną współpracę. Życzymy Państwu spokojnych i radosnych Świąt oraz wszelkiej pomyślności w nadchodzącym roku."
+  }
+ ],
+ "tr": [
+  {
+   "subject": "Sevkiyat Gecikmesi Hakkında",
+   "body": "Limanlardaki grev nedeniyle sevkiyatımız maalesef 9 gün gecikmeli olarak ulaşacak. Yaşanan bu aksaklıktan dolayı özür diler, anlayışınız için teşekkür ederiz."
+  },
+  {
+   "subject": "Gümrük İşlemleri Hakkında Bilgilendirme",
+   "body": "Siparişiniz gümrükte yapılan detaylı kontroller nedeniyle bekletiliyor. Bu durum teslimatın 5 gün sarkmasına neden oldu, en kısa sürede çözüme kavuşturacağız."
+  },
+  {
+   "subject": "Hava Koşulları Nedeniyle Gecikme",
+   "body": "Bölgemizdeki şiddetli fırtına nedeniyle lojistik operasyonlarımız durma noktasına geldi. Sevkiyatınız planlanandan iki hafta sonra elinize ulaşacaktır."
+  },
+  {
+   "subject": "Teslimat Gecikmesi",
+   "body": "Taşıyıcı aracımız yolda arıza yaptığı için teslimatımız 2 gün gecikecek. Yeni teslimat planını güncelledik, en kısa sürede size ulaştıracağız."
+  },
+  {
+   "subject": "Ürün Kalitesi Hakkında Önemli Uyarı",
+   "body": "Son gönderdiğimiz partideki ürünlerin bir kısmında üretim hatası tespit ettik. Lütfen bu ürünleri kesinlikle kullanmayın, değişim için hemen harekete geçiyoruz."
+  },
+  {
+   "subject": "Kalite Kontrol Sonuçları",
+   "body": "Yapılan son kalite kontrollerinde parçaların teknik şartnameye uygun olmadığı görüldü. Hatalı ürünleri iade alıp yerine yenilerini göndermek için hazırlıklara başladık."
+  },
+  {
+   "subject": "Üretim Tesisi Hakkında",
+   "body": "Fabrikamızda çıkan yangın nedeniyle üretimimiz tamamen durdu. Bu nedenle siparişinizi maalesef teslim edemeyeceğiz, durumun ciddiyeti için üzgünüz."
+  },
+  {
+   "subject": "Önemli Bildirim",
+   "body": "Şirketimizin yaşadığı mali zorluklar nedeniyle faaliyetlerimizi durdurma kararı aldık. Mevcut siparişlerinizi maalesef tamamlayamayacağız."
+  },
+  {
+   "subject": "Liman Yoğunluğu",
+   "body": "Limanımızdaki aşırı yoğunluk nedeniyle gemiler boşaltılmayı bekliyor. Bu durum sevkiyatınızın planlanandan daha geç ulaşmasına neden olacak."
+  },
+  {
+   "subject": "Liman Operasyonları",
+   "body": "Liman yönetimi tarafından alınan karar doğrultusunda liman ikinci bir duyuruya kadar kapatılmıştır. Tüm sevkiyatlar süresiz olarak askıya alınmıştır."
+  },
+  {
+   "subject": "Stok Durumu Hakkında",
+   "body": "Sipariş ettiğiniz ürün şu an stoklarımızda bulunmuyor. Tedarik sürecinin ne zaman normale döneceği konusunda henüz net bir bilgi veremiyoruz."
+  },
+  {
+   "subject": "Hammadde Tedarik Sorunu",
+   "body": "Piyasadaki genel hammadde kıtlığı nedeniyle üretimimiz ciddi şekilde etkilendi. Bu nedenle siparişlerinizi zamanında karşılamamız şu an için mümkün görünmüyor."
+  },
+  {
+   "subject": "Fatura Gönderimi",
+   "body": "İlgili siparişinize ait fatura ekte yer almaktadır. Ödeme işlemlerini kontrol edip tarafımıza bilgi verirseniz seviniriz."
+  },
+  {
+   "subject": "Sevkiyat Durumu",
+   "body": "Siparişiniz planlanan tarihte yola çıkarıldı. Herhangi bir gecikme söz konusu değildir, ürünleriniz zamanında elinize ulaşacaktır."
+  },
+  {
+   "subject": "Yeni Dönem Fiyat Listesi",
+   "body": "Gelecek yıl için güncellediğimiz fiyat listesini ekte bilgilerinize sunarız. Değerlendirmelerinizi bekliyoruz."
+  },
+  {
+   "subject": "İş Birliği ve İyi Dilekler",
+   "body": "Bu yılki başarılı iş birliğimiz için teşekkür ederiz. Yeni yılın size ve ekibinize sağlık ve mutluluk getirmesini dileriz."
+  }
+ ],
+ "ar": [
+  {
+   "subject": "تأخير الشحنة بسبب الإضراب",
+   "body": "نود إبلاغكم بوجود تأخير لمدة 9 أيام في شحنتكم بسبب إضراب عمال الميناء المفاجئ. نحن نتابع الوضع عن كثب وسنوافيكم بأي تحديثات فور توفرها."
+  },
+  {
+   "subject": "تأخير في التخليص الجمركي",
+   "body": "تواجه شحنتكم تأخيراً لمدة 5 أيام بسبب إجراءات تفتيش إضافية في الجمارك. نعتذر عن هذا التأخير الخارج عن إرادتنا ونعمل على حل الأمر بأسرع وقت."
+  },
+  {
+   "subject": "تأثير العاصفة على موعد التسليم",
+   "body": "بسبب العاصفة الشديدة التي ضربت المنطقة، اضطررنا لتأجيل وصول الشحنة لمدة أسبوعين. سلامة السفينة هي أولويتنا القصوى في هذه الظروف الجوية الصعبة."
+  },
+  {
+   "subject": "عطل في شاحنة النقل",
+   "body": "تعرضت الشاحنة التي تنقل بضاعتكم لعطل فني مفاجئ على الطريق. سيؤدي هذا إلى تأخير التسليم لمدة يومين، ونحن نبذل قصارى جهدنا لإصلاح العطل وتوصيل الطلبية."
+  },
+  {
+   "subject": "تنبيه بشأن عيوب في الدفعة",
+   "body": "اكتشفنا وجود عيوب تصنيعية في إحدى دفعات البضائع المرسلة إليكم. يرجى عدم استخدام هذه القطع نهائياً وسنقوم بترتيب عملية استبدال فورية لكم."
+  },
+  {
+   "subject": "نتائج فحص الجودة",
+   "body": "أظهرت نتائج فحص الجودة الأخيرة أن بعض القطع لا تطابق المواصفات الفنية المطلوبة. سنقوم بسحب هذه الكمية فوراً وتزويدكم بقطع بديلة مطابقة للمواصفات."
+  },
+  {
+   "subject": "توقف الإنتاج بسبب حريق المصنع",
+   "body": "للأسف تعرض مصنعنا لحريق كبير أدى لتوقف خطوط الإنتاج بالكامل. لن نتمكن من توريد طلبيتكم في الوقت الحالي ونعتذر بشدة عن هذا الظرف القهري."
+  },
+  {
+   "subject": "إشعار بخصوص توقف التوريدات",
+   "body": "نحيطكم علماً بأن شركتنا تمر بضائقة مالية أدت إلى إعلان إفلاسنا وتوقف كافة عمليات التوريد. نعتذر عن أي إرباك قد يسببه هذا القرار لأعمالكم."
+  },
+  {
+   "subject": "ازدحام في الميناء",
+   "body": "يعاني الميناء حالياً من ازدحام شديد، مما تسبب في انتظار السفن لفترة طويلة قبل التمكن من التفريغ. نتوقع تأخيراً في وصول بضاعتكم لمستودعاتكم."
+  },
+  {
+   "subject": "إغلاق الميناء",
+   "body": "تم إغلاق الميناء بالكامل حتى إشعار آخر بسبب ظروف طارئة. سنقوم بإبلاغكم بمجرد استئناف العمليات الملاحية وتحديد موعد جديد لوصول شحنتكم."
+  },
+  {
+   "subject": "نفاذ المخزون",
+   "body": "نأسف لإبلاغكم بأن المنتج المطلوب غير متوفر حالياً في مخازننا. لا يوجد لدينا تاريخ محدد لتوفر المنتج مجدداً، وسنخبركم فور وصول شحنات جديدة."
+  },
+  {
+   "subject": "نقص في المواد الخام",
+   "body": "هناك نقص حاد في المواد الخام على مستوى السوق العالمي مما يؤثر على قدرتنا الإنتاجية. قد يتأخر تنفيذ طلبكم نظراً لصعوبة توفير المواد اللازمة في الوقت الحالي."
+  },
+  {
+   "subject": "إرسال الفاتورة",
+   "body": "مرفق طيه الفاتورة الخاصة بطلبيتكم الأخيرة. يرجى مراجعتها وإتمام إجراءات الدفع في أقرب وقت ممكن."
+  },
+  {
+   "subject": "تأكيد شحن الطلبية",
+   "body": "نود تأكيد أن جميع بضائعكم قد تم شحنها في الموعد المحدد تماماً. لا يوجد أي تأخير في الجدول الزمني ونتوقع وصولها في الوقت المتفق عليه."
+  },
+  {
+   "subject": "قائمة الأسعار الجديدة",
+   "body": "مرفق لكم قائمة الأسعار المحدثة للعام القادم. نأمل أن تنال رضاكم ونتطلع لمواصلة العمل معكم خلال السنة الجديدة."
+  },
+  {
+   "subject": "شكر وتهنئة بالأعياد",
+   "body": "نشكركم على تعاونكم المثمر معنا طوال الفترة الماضية. نتمنى لكم ولجميع فريق عملكم أعياداً سعيدة وسنة مليئة بالنجاح والازدهار."
+  }
+ ],
+ "zh": [
+  {
+   "subject": "关于订单延误的通知",
+   "body": "很抱歉通知您，由于码头工人罢工，您的货物预计将延迟9天到达。我们正在密切关注事态发展，一旦有最新消息会立即告知。"
+  },
+  {
+   "subject": "货物清关延误说明",
+   "body": "您的这批货物目前被海关扣留进行例行检查，预计交付时间将推迟5天。我们正在积极配合海关工作，争取尽快放行。"
+  },
+  {
+   "subject": "受恶劣天气影响的交付通知",
+   "body": "由于近期遭遇强风暴袭击，航运受到严重影响，您的货物预计将比原定计划晚两周送达。感谢您的耐心与理解。"
+  },
+  {
+   "subject": "运输车辆故障通知",
+   "body": "非常抱歉，负责运输的货车在途中发生机械故障，导致交付时间将延误2天。我们已安排紧急维修，货物会尽快送达。"
+  },
+  {
+   "subject": "关于产品质量问题的紧急提醒",
+   "body": "经内部复核，我们发现其中一批次的产品存在质量缺陷。请务必停止使用该批次货物，我们将尽快为您安排退换货事宜。"
+  },
+  {
+   "subject": "质量检测结果反馈",
+   "body": "我们的质检部门在抽检中发现部分零件未达到技术规格要求。为了保证您的使用安全，这批零件将无法发货，我们需要重新生产。"
+  },
+  {
+   "subject": "工厂火灾事故通知",
+   "body": "非常遗憾地通知您，我们的工厂昨晚不幸发生火灾，目前生产线已完全停工。很抱歉我们暂时无法按期交付您的订单。"
+  },
+  {
+   "subject": "关于公司经营状况的说明",
+   "body": "由于公司目前陷入严重的财务危机并已申请破产保护，我们将立即停止所有货物的交付。对此给您带来的不便，我们深表歉意。"
+  },
+  {
+   "subject": "港口拥堵情况更新",
+   "body": "目前港口出现严重拥堵，大量货船排队等待卸货。您的货物预计会受到一定程度的延误，请您谅解。"
+  },
+  {
+   "subject": "港口关闭通知",
+   "body": "受突发状况影响，港口现已宣布关闭，恢复时间待定。我们将持续跟进港口动态，并及时向您汇报最新进展。"
+  },
+  {
+   "subject": "产品缺货通知",
+   "body": "很抱歉，您订购的产品目前处于缺货状态。由于供应链不稳定，我们暂时无法确定具体的补货日期。"
+  },
+  {
+   "subject": "原材料市场短缺说明",
+   "body": "受全球原材料市场供应短缺影响，我们无法按时获取生产所需的关键材料。这可能会导致您的订单交付出现延期。"
+  },
+  {
+   "subject": "发票寄送",
+   "body": "附件是您本次订单的正式发票，请查收。如有任何疑问，欢迎随时与我们的财务部门联系。"
+  },
+  {
+   "subject": "订单发货确认",
+   "body": "您的货物已按原定计划准时发出，没有任何延误。预计将在预计日期内送达，请注意查收。"
+  },
+  {
+   "subject": "明年产品价格表",
+   "body": "附件中是公司明年的最新产品价格表。感谢您一直以来的支持，如有任何调整建议，欢迎随时沟通。"
+  },
+  {
+   "subject": "节日问候与合作感谢",
+   "body": "非常感谢您这一年来对我们的信任与支持，与您的合作非常愉快。值此佳节之际，祝您节日快乐，万事如意。"
+  }
+ ],
+ "ur": [
+  {
+   "subject": "Shipment delay notification",
+   "body": "ہمیں آپ کو مطلع کرنا ہے کہ ہڑتال کی وجہ سے آپ کی شپمنٹ 9 دن تاخیر کا شکار ہے۔ ہم صورتحال پر نظر رکھے ہوئے ہیں اور جلد از جلد ترسیل کی کوشش کر رہے ہیں۔"
+  },
+  {
+   "subject": "Customs clearance update",
+   "body": "کسٹمز کی جانب سے دستاویزات کی جانچ پڑتال کے باعث آپ کا سامان 5 دن لیٹ ہو گیا ہے۔ ہم کلیئرنس کے لیے مسلسل رابطے میں ہیں اور امید ہے کہ جلد ہی سامان ریلیز ہو جائے گا۔"
+  },
+  {
+   "subject": "Delay due to weather conditions",
+   "body": "شدید طوفان کے باعث سمندری راستے بند ہونے کی وجہ سے شپمنٹ دو ہفتے تاخیر سے پہنچے گی۔ موسم بہتر ہوتے ہی ہم ترسیل کا عمل دوبارہ شروع کر دیں گے۔"
+  },
+  {
+   "subject": "Truck breakdown update",
+   "body": "راستے میں ٹرک خراب ہونے کی وجہ سے آپ کی ڈیلیوری 2 دن لیٹ ہو رہی ہے۔ مکینک کام کر رہا ہے اور ہم جلد از جلد سامان آپ تک پہنچانے کی کوشش کر رہے ہیں۔"
+  },
+  {
+   "subject": "Defective batch alert",
+   "body": "ہماری کوالٹی ٹیم نے پایا ہے کہ ایک بیچ میں نقائص موجود ہیں۔ براہ کرم اس سامان کو استعمال نہ کریں، ہم جلد ہی متبادل بھجوا رہے ہیں۔"
+  },
+  {
+   "subject": "Quality inspection report",
+   "body": "کوالٹی انسپیکشن کے دوران معلوم ہوا ہے کہ کچھ پرزے ہماری تصریحات کے مطابق نہیں ہیں۔ ہم ان کو واپس منگوا رہے ہیں تاکہ آپ کو معیاری سامان مل سکے۔"
+  },
+  {
+   "subject": "Factory fire incident",
+   "body": "انتہائی افسوس کے ساتھ بتانا پڑ رہا ہے کہ ہماری فیکٹری میں آگ لگنے کی وجہ سے پیداوار رک گئی ہے۔ فی الحال ہم آپ کا آرڈر مکمل کرنے سے قاصر ہیں۔"
+  },
+  {
+   "subject": "Supplier insolvency notice",
+   "body": "مالی بحران کی وجہ سے ہماری کمپنی دیوالیہ ہو چکی ہے اور ہم مزید آرڈرز کی ترسیل جاری نہیں رکھ سکتے۔ براہ کرم اپنے معاملات کو قانونی طور پر نمٹائیں۔"
+  },
+  {
+   "subject": "Port congestion update",
+   "body": "پورٹ پر شدید رش کی وجہ سے جہازوں کو ان لوڈنگ کے لیے انتظار کرنا پڑ رہا ہے۔ اس وجہ سے آپ کی شپمنٹ میں کچھ دن کی تاخیر متوقع ہے۔"
+  },
+  {
+   "subject": "Port closure notification",
+   "body": "انتظامی وجوہات کی بنا پر پورٹ کو تاحکم ثانی بند کر دیا گیا ہے۔ جب تک پورٹ نہیں کھلتی، ہم سامان کی ترسیل نہیں کر سکیں گے۔"
+  },
+  {
+   "subject": "Stock availability issue",
+   "body": "آپ کا مطلوبہ پروڈکٹ فی الحال اسٹاک میں نہیں ہے۔ ہمیں یہ معلوم نہیں ہے کہ یہ کب تک دوبارہ دستیاب ہوگا، ہم آپ کو اپ ڈیٹ رکھیں گے۔"
+  },
+  {
+   "subject": "Raw material shortage",
+   "body": "مارکیٹ میں خام مال کی شدید قلت کی وجہ سے ہم پیداوار جاری نہیں رکھ پا رہے۔ اس وجہ سے آپ کے آرڈر کی تکمیل میں غیر معینہ مدت تک تاخیر ہو سکتی ہے۔"
+  },
+  {
+   "subject": "Invoice attached",
+   "body": "آپ کے آرڈر کی انوائس اس ای میل کے ساتھ منسلک ہے۔ براہ کرم اسے چیک کریں اور ادائیگی کے عمل کو مکمل کریں۔"
+  },
+  {
+   "subject": "Shipment status update",
+   "body": "ہم آپ کو مطلع کرنا چاہتے ہیں کہ آپ کا سامان وقت پر روانہ کر دیا گیا ہے۔ کسی قسم کی کوئی تاخیر نہیں ہے اور یہ شیڈول کے مطابق پہنچ جائے گا۔"
+  },
+  {
+   "subject": "Price list for next year",
+   "body": "اگلے سال کے لیے ہماری نئی پرائس لسٹ منسلک ہے۔ براہ کرم اسے ملاحظہ فرمائیں اور اگر کوئی سوال ہو تو ہم سے رابطہ کریں۔"
+  },
+  {
+   "subject": "Holiday greetings and appreciation",
+   "body": "آپ کے ساتھ کام کرنا ہمارے لیے خوشی کا باعث رہا ہے۔ ہم آپ کی بہترین تعاون کے لیے شکریہ ادا کرتے ہیں اور آپ کو چھٹیوں کی مبارکباد پیش کرتے ہیں۔"
+  }
+ ]
+}

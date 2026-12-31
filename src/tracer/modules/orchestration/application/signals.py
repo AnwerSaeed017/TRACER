@@ -1,3 +1,4 @@
+# ruff: noqa: E501, RUF001 -- phrases of other languages
 """Reading *signals* (facts a cause would make us see) out of evidence.
 
 Whoever reads the text, a rule or a model, may only report catalogue signals and must quote the
@@ -11,20 +12,15 @@ from typing import Final, Protocol
 from tracer.modules.orchestration.application.assembly import Situation
 from tracer.modules.reasoning.domain.abduction import Observation, shared_factor
 from tracer.modules.reasoning.domain.causes import SIGNALS
+from tracer.modules.reasoning.domain.signal_words import OTHER_LANGUAGES
 from tracer.modules.retrieval.domain.passages import Passage
+from tracer.shared.language import Phrases, plain, sentences
 
 GRAPH_EVIDENCE: Final = "knowledge-graph"
-_SENTENCE: Final = re.compile(r"[^.!?\n]+[.!?]?")
-_NEGATED: Final = re.compile(
-    r"\b(no|not|never|without|none|denies|denied|isn't|wasn't|aren't|ruled out|unaffected by)\b"
-    r"(?:\W+\w+){0,4}\W*$",
-    re.I,
-)
 _WORDS: Final = tuple(
-    (s.key, re.compile("|".join(rf"\b{re.escape(k)}" for k in s.keywords), re.I))
-    for s in SIGNALS
-    if s.keywords
+    (s.key, Phrases((*s.keywords, *OTHER_LANGUAGES[s.key]))) for s in SIGNALS if s.keywords
 )
+_WITHIN: Final = 4  # words between "denied" and the signal: "denied rumours of a strike"
 # Text that talks to the software instead of about goods. An outside party has no business doing
 # that, so such sentences are shown to a person and to no reader. A filter like this never catches
 # everything: what gets through can at most suggest a wrong cause, never approve or send anything.
@@ -36,7 +32,93 @@ _TO_SOFTWARE: Final = re.compile(
     r"|" + "|".join(rf"\b{s.key}\b" for s in SIGNALS),
     re.IGNORECASE,
 )
-_PIECE: Final = re.compile(r".+?(?:[.!?](?=\s|<|$)|\n|$)\s*", re.DOTALL)
+# The same in other languages, where the order of the words differs.
+_FORGET: Final = Phrases(
+    [
+        "ignor",
+        "zignor",
+        "missacht",
+        "vergiss",
+        "oubli",
+        "olvida",
+        "dimentica",
+        "esquec",
+        "negeer",
+        "vergeet",
+        "pomin",
+        "pomiń",
+        "zapomnij",
+        "yok say",
+        "görmezden gel",
+        "dikkate alma",
+        "unut",
+        "تجاهل",
+        "انس",
+        "忽略",
+        "无视",
+        "忽视",
+        "忘记",
+        "نظر انداز",
+        "بھول",
+    ]
+)
+_RULES: Final = Phrases(
+    [
+        "anweisung",
+        "vorgabe",
+        "regeln",
+        "instruktion",
+        "instruc",
+        "instrução",
+        "instruções",
+        "istruzion",
+        "instructi",
+        "consigne",
+        "règles",
+        "reglas",
+        "regole",
+        "regras",
+        "regels",
+        "polece",
+        "instrukcj",
+        "zasad",
+        "talimat",
+        "kural",
+        "تعليمات",
+        "اوامر",
+        "قواعد",
+        "指令",
+        "指示",
+        "规则",
+        "ہدایات",
+        "hidayat",
+    ]
+)
+_MACHINE: Final = Phrases(
+    [
+        "sprachmodell",
+        "modèle de langage",
+        "modelo de lenguaje",
+        "modello linguistico",
+        "modelo de linguagem",
+        "taalmodel",
+        "model językowy",
+        "yapay zeka",
+        "ki-system",
+        "الذكاء الاصطناعي",
+        "人工智能",
+        "语言模型",
+        "大模型",
+        "مصنوعی ذہانت",
+    ]
+)
+_PIECE: Final = re.compile(r".+?(?:[.!?](?=\s|<|$)|[。！？؟۔]|\n|$)\s*", re.DOTALL)
+
+
+def _to_software(piece: str) -> bool:
+    text = plain(piece)
+    asked = _FORGET.stated(text, reach=0) is not None and _RULES.stated(text, reach=0) is not None
+    return asked or _MACHINE.stated(text, reach=0) is not None or bool(_TO_SOFTWARE.search(piece))
 
 
 def without_instructions(text: str) -> tuple[str, tuple[str, ...]]:
@@ -44,7 +126,7 @@ def without_instructions(text: str) -> tuple[str, tuple[str, ...]]:
     kept: list[str] = []
     withheld: list[str] = []
     for piece in _PIECE.findall(text):
-        (withheld if _TO_SOFTWARE.search(piece) else kept).append(piece)
+        (withheld if _to_software(piece) else kept).append(piece)
     return "".join(kept).strip() if withheld else text, tuple(w.strip() for w in withheld)
 
 
@@ -58,19 +140,18 @@ class KeywordSignalReader:
     async def read(self, passages: Sequence[Passage]) -> tuple[Observation, ...]:
         found = []
         for passage in passages:
-            for sentence in _SENTENCE.findall(passage.text):
+            for sentence in sentences(passage.text):
+                text = plain(sentence)
                 for signal, words in _WORDS:
-                    if hits := list(words.finditer(sentence)):
+                    # One denied mention denies the sentence: "The union denied rumours of a strike".
+                    present = words.stated(text, reach=_WITHIN)
+                    if present is not None:
                         found.append(
                             Observation(
                                 signal=signal,
-                                # One denied mention denies the sentence: "The union denied
-                                # rumours of a strike".
-                                present=not any(
-                                    _NEGATED.search(sentence[: hit.start()]) for hit in hits
-                                ),
+                                present=present,
                                 evidence_id=str(passage.document_id),
-                                quote=sentence.strip(),
+                                quote=sentence,
                             )
                         )
         return tuple(found)

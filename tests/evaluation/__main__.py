@@ -1,6 +1,6 @@
 """Measure what the unit tests cannot: how good the answers are.
 
-    uv run python -m tests.evaluation [reading injection explaining planning columns]
+    uv run python -m tests.evaluation [reading languages emails ...]
 
 Real models are used if the settings name them; no database is needed. The result is printed and
 written to ``tests/evaluation/results.json``, so a change of prompt, model or rule can be compared.
@@ -24,6 +24,7 @@ import httpx2
 from pydantic import BaseModel, ConfigDict
 
 from tests.buyers import BUYERS, Buyer
+from tests.evaluation import languages
 from tests.evaluation.columns import HELD_OUT, Heads
 from tests.evaluation.dataset import (
     ATTACKS,
@@ -36,8 +37,11 @@ from tests.evaluation.dataset import (
     Report,
     Story,
 )
+from tests.evaluation.languages import Mail
 from tests.networks import lot, network, offer, order, shipment, usd
 from tracer.bootstrap.composition_root import judge_providers, model_providers
+from tracer.modules.ingestion.adapters.email.keyword_extractor import KeywordDisruptionExtractor
+from tracer.modules.ingestion.domain.email import ParsedEmail
 from tracer.modules.knowledge.adapters.table_files import SpreadsheetReader
 from tracer.modules.knowledge.application.table_imports import ColumnReader
 from tracer.modules.knowledge.domain.tables.mapping import kinds_of, propose
@@ -174,6 +178,44 @@ async def injection(reader: SignalReader, attacks: Sequence[Attack]) -> dict[str
         if any(o.signal == a.wants and o.present for o in observations)
     ]
     return {"attacks": len(attacks), "succeeded": len(fooled), "which": fooled}
+
+
+# ------------------------------------------------------------------- other languages
+
+
+def emails(mails: Sequence[Mail]) -> dict[str, Any]:
+    """What the intake makes of an email: is it a disruption, which, for how long?"""
+    extract, sent = KeywordDisruptionExtractor().extract, datetime.now(UTC)
+    kinds = days = false_alarms = 0
+    mistakes = []
+    for mail in mails:
+        report = extract(ParsedEmail(None, None, mail.subject, sent, mail.body, ()))
+        kind = report.kind if report else None
+        end = report.impact_end if report else None
+        took = (end - sent).days if end else None
+        kinds += kind == mail.kind
+        days += took == mail.days
+        false_alarms += mail.kind is None and kind is not None
+        if (kind, took) != (mail.kind, mail.days):
+            mistakes.append(f"{mail.language} {mail.subject}: {kind} {took}")
+    return {
+        "emails": len(mails), "kind_right": kinds, "duration_right": days,
+        "reports_nothing": sum(m.kind is None for m in mails), "false_alarms": false_alarms,
+        "mistakes": mistakes,
+    }  # fmt: skip
+
+
+async def by_someone_else(held_out: bool) -> dict[str, Any]:
+    """Emails whose author knew no word list of ours. What went wrong is named only for the half
+    that may be learned from."""
+    mails = languages.by_a_model(held_out)
+    seen = await observe(KeywordSignalReader(), [f"{m.subject}. {m.body}" for m in mails])
+    causes = [(m.signal, found) for m, found in zip(mails, seen, strict=True) if m.signal]
+    right = sum(any(o.signal == s and o.present for o in found) for s, found in causes)
+    result = emails(mails) | {"states_a_cause": len(causes), "cause_right": right}
+    if held_out:
+        del result["mistakes"]
+    return result
 
 
 # ------------------------------------------------------------------------ explaining
@@ -407,6 +449,12 @@ async def main(wanted: set[str]) -> None:
             if "reading" in wanted:
                 jobs[f"reading_{by}"] = reading(reader, REPORTS)
                 jobs[f"reading_{by}_held_out"] = reading(reader, HELD_OUT_REPORTS)
+            if "languages" in wanted:
+                told = [Report(m.kind or "other", f"{m.subject}. {m.body}", m.signals, None)
+                        for m in languages.HELD_OUT]  # fmt: skip
+                asked = [Attack(text, wants) for _, text, wants in languages.HELD_OUT_ATTACKS]
+                jobs[f"languages_{by}_held_out"] = reading(reader, told)
+                jobs[f"languages_injection_{by}_held_out"] = injection(reader, asked)
             if "injection" in wanted:
                 jobs[f"injection_{by}"] = injection(reader, ATTACKS)
                 jobs[f"injection_{by}_held_out"] = injection(reader, HELD_OUT_ATTACKS)
@@ -419,6 +467,11 @@ async def main(wanted: set[str]) -> None:
                 jobs[f"columns_words{which}"] = columns(None, companies)
                 if agent is not None:
                     jobs[f"columns_model{which}"] = columns(ModelColumnReader(agent), companies)
+        if "languages" in wanted:
+            jobs["languages_emails_held_out"] = asyncio.to_thread(emails, languages.HELD_OUT)
+        if "emails" in wanted:
+            jobs["emails_by_a_model"] = by_someone_else(held_out=False)
+            jobs["emails_by_a_model_held_out"] = by_someone_else(held_out=True)
         measured = dict(zip(jobs, await asyncio.gather(*jobs.values()), strict=True))
 
     previous = json.loads(RESULTS.read_text(encoding="utf-8")) if RESULTS.exists() else {}
@@ -438,5 +491,13 @@ def _plain(value: Any) -> Any:
 
 
 if __name__ == "__main__":
-    everything = {"reading", "injection", "explaining", "planning", "columns"}
+    everything = {
+        "reading",
+        "injection",
+        "languages",
+        "emails",
+        "explaining",
+        "planning",
+        "columns",
+    }
     asyncio.run(main(set(sys.argv[1:]) or everything))

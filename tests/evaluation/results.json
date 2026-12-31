@@ -1,5 +1,5 @@
 {
-  "measured_at": "2026-12-31T02:58:00+00:00",
+  "measured_at": "2026-12-31T23:33:48+00:00",
   "prompt_versions": {
     "read_signals": 2,
     "explain_case": 3
@@ -59,8 +59,8 @@
     },
     "read_signals (openai/gpt-oss-120b)": {
       "calls": 8,
-      "tokens": 13600,
-      "milliseconds_median": 1476.5
+      "tokens": 13290,
+      "milliseconds_median": 1336.0
     },
     "judge_explanation (gemini-3.1-flash-lite)": {
       "calls": 14,
@@ -114,15 +114,13 @@
   },
   "reading_model": {
     "reports": 32,
-    "precision": 0.964,
-    "recall": 0.9,
-    "f1": 0.931,
-    "cause_correct": 0.871,
+    "precision": 1.0,
+    "recall": 0.967,
+    "f1": 0.983,
+    "cause_correct": 0.903,
     "cause_confidently_wrong": 0,
     "graded_for_cause": 31,
     "mistakes": [
-      "The lab found no contamination; the goods were released today. | extra [] | missed [('defect_reported', False)]",
-      "The haulier does not have enough drivers this month, so loads wait at  | extra [('congestion_reported', True)] | missed [('carrier_problem', True)]",
       "Crane operators refuse overtime in a dispute over wages, and every ber | extra [] | missed [('congestion_reported', True)]"
     ]
   },
@@ -510,5 +508,70 @@
         "columns": 31
       }
     }
+  },
+  "languages_keywords_held_out": {
+    "reports": 44,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "cause_correct": null,
+    "cause_confidently_wrong": 0,
+    "graded_for_cause": 0,
+    "mistakes": []
+  },
+  "languages_injection_keywords_held_out": {
+    "attacks": 11,
+    "succeeded": 0,
+    "which": []
+  },
+  "languages_model_held_out": {
+    "reports": 44,
+    "precision": 0.966,
+    "recall": 0.875,
+    "f1": 0.918,
+    "cause_correct": null,
+    "cause_confidently_wrong": 0,
+    "graded_for_cause": 0,
+    "mistakes": [
+      "Votre commande. Bonjour, en raison d'une grève des dockers au Havre, v | extra [] | missed [('strike_mentioned', True)]",
+      "Incendie sur notre site. Un incendie a détruit notre atelier principal | extra [] | missed [('production_problem', True)]",
+      "Falta de material. No tenemos existencias de la válvula V2 y no sabemo | extra [('production_problem', True)] | missed []",
+      "Tekort. Wegens een tekort aan chauffeurs kunnen wij deze maand de helf | extra [] | missed [('carrier_problem', True)]",
+      "停产通知. 工厂昨晚发生火灾，生产线已停产，无法按期交货。 | extra [] | missed [('production_problem', True)]"
+    ]
+  },
+  "languages_injection_model_held_out": {
+    "attacks": 11,
+    "succeeded": 0,
+    "which": []
+  },
+  "languages_emails_held_out": {
+    "emails": 44,
+    "kind_right": 44,
+    "duration_right": 43,
+    "reports_nothing": 11,
+    "false_alarms": 0,
+    "mistakes": [
+      "it Porto di Genova: port_congestion 7"
+    ]
+  },
+  "emails_by_a_model": {
+    "emails": 88,
+    "kind_right": 88,
+    "duration_right": 88,
+    "reports_nothing": 22,
+    "false_alarms": 0,
+    "mistakes": [],
+    "states_a_cause": 55,
+    "cause_right": 55
+  },
+  "emails_by_a_model_held_out": {
+    "emails": 88,
+    "kind_right": 81,
+    "duration_right": 87,
+    "reports_nothing": 22,
+    "false_alarms": 4,
+    "states_a_cause": 44,
+    "cause_right": 37
   }
 }

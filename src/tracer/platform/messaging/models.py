@@ -1,8 +1,9 @@
 """Messaging tables: the outbox (events waiting for delivery) and consumers' processed events."""
 
+from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 from sqlalchemy import CheckConstraint, DateTime, Index, Integer, String, Text, UniqueConstraint
@@ -19,7 +20,10 @@ class OutboxStatus(StrEnum):
     DEAD = "dead"  # gave up (permanent failure or attempts exhausted); needs a person
 
 
-def _in(column: str, values: type[StrEnum]) -> str:
+UNDELIVERED: Final = (OutboxStatus.PENDING, OutboxStatus.PROCESSING, OutboxStatus.DEAD)
+
+
+def _in(column: str, values: Iterable[StrEnum]) -> str:
     return f"{column} IN ({', '.join(repr(v.value) for v in values)})"
 
 
@@ -69,10 +73,14 @@ class OutboxEventRecord(Base):
             "next_attempt_at",
             postgresql_where="status = 'pending'",
         ),
-        Index(  # one tenant's backlog, for its operations page
-            "ix_outbox_events_undelivered",
+        # One tenant's backlog, for its operations page. The states are listed, not "not published":
+        # the dispatcher asks for exactly that about earlier events of the same aggregate, and must
+        # find them by the unique key above. With this index PostgreSQL, unaware of a large import,
+        # compared every waiting event with every other one, and nothing was delivered.
+        Index(
+            "ix_outbox_events_backlog",
             "tenant_id",
-            postgresql_where="status <> 'published'",
+            postgresql_where=_in("status", UNDELIVERED),
         ),
         Index(
             "ix_outbox_events_processing_lease",

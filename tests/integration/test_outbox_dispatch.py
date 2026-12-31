@@ -8,12 +8,13 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from datetime import timedelta
+from time import perf_counter
 from typing import Any
 from uuid import UUID
 
 import httpx2 as httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.support import T0, WEBHOOK_SOURCE, report_command, signed_headers, webhook_settings
@@ -444,3 +445,28 @@ async def test_the_worker_loop_processes_events_and_stops_cleanly(
 
     assert len(await cases(sessions)) == 1
     assert {row.status for row in await outbox(sessions)} == {OutboxStatus.PUBLISHED.value}
+
+
+async def test_a_large_import_does_not_stop_the_queue(
+    container: Container, sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    """PostgreSQL learns only later that thousands of events are waiting. Until then it looked
+    for earlier events of the same thing among all of them, every time: six seconds and more, over
+    the limit, so nothing was delivered at all."""
+    many = text("""
+        INSERT INTO outbox_events (event_id, tenant_id, aggregate_type, aggregate_id,
+            aggregate_version, event_type, schema_version, payload, occurred_at, recorded_at,
+            status, attempts, next_attempt_at)
+        SELECT gen_random_uuid(), :tenant, 'node', gen_random_uuid(), 1, 'nobody.listens', 1, '{}',
+            :now, :now, :status, 0, :now
+        FROM generate_series(1, 10000)""")
+    async with sessions() as session:
+        values = {"tenant": TenantId.new().value, "now": T0}
+        await session.execute(many, values | {"status": "published"})
+        await session.commit()
+        await session.execute(text("ANALYZE outbox_events"))
+        await session.execute(many, values | {"status": "pending"})
+        await session.commit()
+    began = perf_counter()
+    assert len(await dispatcher(container, "worker-a").claim_batch()) == 50
+    assert perf_counter() - began < 1

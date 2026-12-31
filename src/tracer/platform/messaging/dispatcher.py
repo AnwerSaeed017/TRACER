@@ -38,7 +38,7 @@ from sqlalchemy.orm import aliased
 
 from tracer.platform.database.tenancy import tenant_scope
 from tracer.platform.messaging.envelope import EventEnvelope
-from tracer.platform.messaging.models import OutboxEventRecord, OutboxStatus
+from tracer.platform.messaging.models import UNDELIVERED, OutboxEventRecord, OutboxStatus
 from tracer.shared.clock import Clock
 from tracer.shared.errors import ConcurrencyConflictError, DomainError
 
@@ -289,7 +289,7 @@ class OutboxDispatcher:
         async with self._session_factory() as session:
             rows = await session.execute(
                 select(row.status, func.count())
-                .where(row.tenant_id == tenant_id, row.status != OutboxStatus.PUBLISHED.value)
+                .where(row.tenant_id == tenant_id, row.status.in_(UNDELIVERED))
                 .group_by(row.status)
             )
             return {status: count for status, count in rows}

@@ -35,7 +35,7 @@ from tests.world import World
 from tracer.modules.knowledge.application.entity_resolver import Certainty, Mention
 from tracer.modules.knowledge.application.graph_explorer import Direction, Walk
 from tracer.modules.knowledge.application.master_data import EntityRow, RelationRow
-from tracer.modules.memory.domain.episode import Episode
+from tracer.modules.memory.domain.episode import Episode, recall
 from tracer.modules.reasoning.domain.abduction import Observation, diagnose
 from tracer.modules.reasoning.domain.causes import SIGNALS
 from tracer.modules.reasoning.domain.counterfactual import attribute
@@ -63,6 +63,12 @@ def report() -> Iterator[None]:
     text = json.dumps(FOUND, indent=2, sort_keys=True)
     RESULTS.write_text(text + "\n", encoding="utf-8", newline="\n")
     print("\n" + text)  # noqa: T201
+
+
+@pytest.fixture(autouse=True)
+def same_draws() -> None:
+    """Each part draws the same whether it runs alone or after the others."""
+    rng.seed(11)
 
 
 @contextmanager
@@ -275,26 +281,30 @@ async def test_memory(newcomer: World) -> None:  # noqa: F811
             "happened_at": T0 - timedelta(days=rng.randint(0, 700)), **known,
         })  # fmt: skip
 
-    for _ in range(1000):
-        await memory.remember(episode())
-    past = await memory.episodes(tenant)
-    first = among = 0
-    for one in (asked := rng.sample(past, 100)):  # same parties but one, same kind, cause unknown
-        now = frozenset([*sorted(one.entity_ids)[1:], "something new"])
-        shown = await memory.similar(tenant, kind=one.kind, cause="unknown", entity_ids=now, now=T0)
-        first += shown[0].episode.case_id == one.case_id
-        among += one.case_id in {r.episode.case_id for r in shown}
+    first, shown = [], []
+    for _ in range(20):  # one draw says little: 20 companies, 100 questions each
+        past = [episode() for _ in range(1000)]
+        found = top = 0
+        for one in rng.sample(past, 100):  # same parties but one, same kind, cause unknown
+            now = frozenset([*sorted(one.entity_ids)[1:], "something new"])
+            best = recall(past, kind=one.kind, cause="unknown", entity_ids=now, now=T0, limit=3)
+            top += best[0].episode.case_id == one.case_id
+            found += one.case_id in {r.episode.case_id for r in best}
+        first.append(top)
+        shown.append(found)
+    for one in past:
+        await memory.remember(one)
 
-    async def recall() -> Any:
+    async def ask() -> Any:
         return await memory.similar(
             tenant, kind=kinds[0], cause="weather", entity_ids=frozenset(things[:6]), now=T0
         )
 
-    timing = await median_ms(each(*[recall] * 40))
+    timing = await median_ms(each(*[ask] * 40))
     FOUND["memory"] = {
         "episodes": len(past),
-        "asked": len(asked),
-        "right_one_first": first,
+        "right_one_first_of_100": {"lowest": min(first), "highest": max(first)},
+        "right_one_among_the_3_shown_of_100": {"lowest": min(shown), "highest": max(shown)},
     } | timing
 
 

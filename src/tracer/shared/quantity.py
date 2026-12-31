@@ -3,7 +3,7 @@
 Rules:
 - arithmetic and ordering require the *same* unit; ``1 KG + 500 G`` raises until one side
   is converted explicitly with ``convert_to``;
-- standard conversions (G <-> KG, CM <-> M, ML <-> L) work within a dimension;
+- standard conversions (G <-> KG, FT <-> M, ML <-> L, DOZEN <-> EACH) work within a dimension;
 - packaging units (BOX, PALLET) have no standard size, so they never convert here; how many
   units a pallet holds depends on the product (see supply_chain.domain.packaging);
 - count units are whole numbers: 2.5 EACH is rejected;
@@ -25,6 +25,7 @@ class Dimension(StrEnum):
     COUNT = "count"
     MASS = "mass"
     LENGTH = "length"
+    AREA = "area"
     VOLUME = "volume"
 
 
@@ -32,7 +33,7 @@ class Dimension(StrEnum):
 class UnitOfMeasure:
     code: str
     dimension: Dimension
-    # Size in the dimension's base unit (KG, M, L, EACH); None means no standard size.
+    # Size in the dimension's base unit (KG, M, M2, L, EACH); None means no standard size.
     factor_to_base: Decimal | None
     integral: bool = False
 
@@ -41,18 +42,50 @@ class UnitOfMeasure:
 
 
 EACH: Final = UnitOfMeasure("EACH", Dimension.COUNT, Decimal(1), integral=True)
+PAIR: Final = UnitOfMeasure("PAIR", Dimension.COUNT, Decimal(2), integral=True)
+DOZEN: Final = UnitOfMeasure("DOZEN", Dimension.COUNT, Decimal(12), integral=True)
 BOX: Final = UnitOfMeasure("BOX", Dimension.COUNT, None, integral=True)
 PALLET: Final = UnitOfMeasure("PALLET", Dimension.COUNT, None, integral=True)
 G: Final = UnitOfMeasure("G", Dimension.MASS, Decimal("0.001"))
 KG: Final = UnitOfMeasure("KG", Dimension.MASS, Decimal(1))
 TONNE: Final = UnitOfMeasure("TONNE", Dimension.MASS, Decimal(1000))
+LB: Final = UnitOfMeasure("LB", Dimension.MASS, Decimal("0.45359237"))
+OZ: Final = UnitOfMeasure("OZ", Dimension.MASS, Decimal("0.028349523125"))
 CM: Final = UnitOfMeasure("CM", Dimension.LENGTH, Decimal("0.01"))
 M: Final = UnitOfMeasure("M", Dimension.LENGTH, Decimal(1))
+IN: Final = UnitOfMeasure("IN", Dimension.LENGTH, Decimal("0.0254"))
+FT: Final = UnitOfMeasure("FT", Dimension.LENGTH, Decimal("0.3048"))
+M2: Final = UnitOfMeasure("M2", Dimension.AREA, Decimal(1))
+FT2: Final = UnitOfMeasure("FT2", Dimension.AREA, Decimal("0.09290304"))
 ML: Final = UnitOfMeasure("ML", Dimension.VOLUME, Decimal("0.001"))
 L: Final = UnitOfMeasure("L", Dimension.VOLUME, Decimal(1))
+GAL: Final = UnitOfMeasure("GAL", Dimension.VOLUME, Decimal("3.785411784"))  # US
 
 UNITS: Final = MappingProxyType(
-    {u.code: u for u in (EACH, BOX, PALLET, G, KG, TONNE, CM, M, ML, L)}
+    {
+        u.code: u
+        for u in (
+            EACH,
+            PAIR,
+            DOZEN,
+            BOX,
+            PALLET,
+            G,
+            KG,
+            TONNE,
+            LB,
+            OZ,
+            CM,
+            M,
+            IN,
+            FT,
+            M2,
+            FT2,
+            ML,
+            L,
+            GAL,
+        )
+    }
 )
 
 

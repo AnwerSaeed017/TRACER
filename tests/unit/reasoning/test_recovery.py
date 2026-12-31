@@ -84,7 +84,11 @@ def test_a_minimum_order_is_respected() -> None:
     )
     best = find_options(PLANNER, world, Disruption(), SURE, NO_LIMITS)[0]
     assert best.expected_total == usd(9)
+    # Needing less than the minimum is no reason not to buy; the rest is paid for and stays.
     small = network(orders=(order("A", 5, due=3),), offers=(offer("s", 1, days=1, minimum=7),))
+    best = find_options(PLANNER, small, Disruption(), SURE, NO_LIMITS)[0]
+    assert (best.spend, [int(f.quantity) for f in best.flows]) == (usd(7), [5])
+    small = network(orders=small.orders, offers=(offer("s", 1, days=1, available=6, minimum=7),))
     options = find_options(PLANNER, small, Disruption(), SURE, NO_LIMITS)
     assert [o.strategy for o in options] == [Strategy.DO_NOTHING]
 

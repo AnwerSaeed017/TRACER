@@ -12,13 +12,13 @@ from tracer.modules.orchestration.adapters.persistence.models import (
     WorkflowRunRecord,
     WorkflowStepRecord,
 )
+from tracer.modules.orchestration.application.assembly import Finding
 from tracer.modules.orchestration.application.runner import (
     ClaimedRun,
     RunStatus,
     RunView,
     StepRecord,
 )
-from tracer.modules.orchestration.application.situation import Finding
 from tracer.modules.orchestration.application.views import Headline, finding_from, headline_of
 from tracer.shared.clock import Clock
 from tracer.shared.identifiers import DisruptionCaseId, TenantId

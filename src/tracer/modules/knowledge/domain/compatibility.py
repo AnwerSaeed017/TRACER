@@ -1,8 +1,9 @@
 """Can version n+1 of a package replace version n without invalidating data?
 
 Data valid under the previous version must stay valid under the new one, so a new version may
-only *add*: new types, new relations, new optional attributes, wider relation endpoints, and
-deprecation marks. Everything else is reported, and the publish is refused.
+only *add*: new types, new relations, new optional attributes, wider relation endpoints,
+quantities in any unit where one dimension was required, and deprecation marks. Everything else is
+reported, and the publish is refused.
 """
 
 from collections.abc import Iterable
@@ -20,7 +21,7 @@ def _attributes(
     for name, attribute in previous.items():
         if name not in current:
             problems.append(f"{owner}: attribute {name} was removed")
-        elif not attribute.same_contract_as(current[name]):
+        elif not current[name].accepts_all_of(attribute):
             problems.append(f"{owner}: attribute {name} changed its definition")
     problems += [
         f"{owner}: new attribute {name} must be optional"

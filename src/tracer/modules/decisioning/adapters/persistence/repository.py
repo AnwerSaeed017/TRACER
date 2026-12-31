@@ -224,7 +224,8 @@ class SqlAlchemyHoldStore:
             )
         )
         return [
-            (r.id, Hold(r.kind, r.source_id, r.product_id, r.order_id, r.quantity)) for r in rows
+            (r.id, Hold(r.kind, r.source_id, r.product_id, r.order_id, r.quantity, r.created_at))
+            for r in rows
         ]
 
 

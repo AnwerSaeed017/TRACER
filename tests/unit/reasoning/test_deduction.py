@@ -58,19 +58,19 @@ def test_every_broken_rule_is_named() -> None:
         lots=(lot("L", 5), lot("bad", 9)),
         shipments=(shipment("S", 5, arrives=1),),
         orders=(order("A", 8, due=2),),
-        offers=(offer("supplier", 1, 1, minimum=50),),
+        offers=(offer("supplier", 1, 1, available=40, minimum=50),),
     )
     disruption = Disruption(unusable_lots=frozenset({"bad"}))
     flows = [
         Flow("A", PUMP, LOT, "L", Decimal(6)),  # only 5 there
         Flow("A", PUMP, LOT, "bad", Decimal(1)),
         Flow("A", PUMP, SHIP, "ghost", Decimal(1)),
-        Flow("A", PUMP, OFFER, "supplier", Decimal(3)),  # sells 50 or more
+        Flow("A", PUMP, OFFER, "supplier", Decimal(3)),  # sells 50 or more, has 40
         Flow("nobody", PUMP, LOT, "L", Decimal(1)),
     ]
     rules = {v.split(":")[0] for v in evaluate(world, disruption, flows, {"S"}).violations}  # type: ignore[arg-type]
     assert rules == {
-        "CONSERVATION", "QUALITY_HOLD", "SOURCE_EXISTS", "MINIMUM_ORDER", "DEMAND_EXISTS",
+        "CONSERVATION", "QUALITY_HOLD", "SOURCE_EXISTS", "SUPPLY", "DEMAND_EXISTS",
         "NO_OVER_DELIVERY", "EXPEDITE_POSSIBLE",
     }  # fmt: skip
 

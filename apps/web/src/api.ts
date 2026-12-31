@@ -41,12 +41,13 @@ export type OrderOutcome = {
 export type Outcome = { late_orders: number; penalty: Amount; orders: OrderOutcome[] };
 
 /** Order, product, kind of source, source, quantity. */
-export type Flow = [string, string, "lot" | "shipment" | "offer", string, string];
+export type Flow = [string, string, "lot" | "shipment" | "offer" | "production", string, string];
 
 export type Option = {
   strategy: string;
   recommended: boolean;
   spend: Amount;
+  saved?: Amount; // no longer to be paid for what it cancels; older cases do not have it
   expected_total: Amount;
   worst_total: Amount;
   proven_optimal: boolean;

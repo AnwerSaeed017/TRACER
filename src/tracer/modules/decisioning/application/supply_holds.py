@@ -15,7 +15,7 @@ that. Time alone never ends it: with a stalled export the goods would look free 
 """
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Final, Protocol
@@ -41,6 +41,7 @@ class Hold:
     product_id: str
     order_id: str
     quantity: Decimal
+    since: datetime | None = field(default=None, compare=False)  # when it was acquired
 
     @property
     def source(self) -> SourceKey:

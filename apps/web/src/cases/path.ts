@@ -5,7 +5,8 @@ import { orderRows, type OrderRow } from "./scale";
  *  no longer serve it or the plan gives it up), new (only in the plan) or kept. */
 export type LinkState = "late" | "lost" | "new" | "kept";
 export type Link = { source: string; order: string; state: LinkState; goods: string };
-export type Source = { id: string; label: string; hit: boolean };
+/** ``parts``: what goes into something made here, and from where. */
+export type Source = { id: string; label: string; hit: boolean; parts: string[] };
 export type Path = { sources: Source[]; orders: OrderRow[]; links: Link[]; hidden: number };
 
 /** How goods reach the orders that are hit: as intended, and with the option shown. */
@@ -17,6 +18,19 @@ export function supplyPath(analysis: Analysis, option: Option | null, most = 9):
   const asIs = analysis.options?.items.find((o) => o.strategy === "do_nothing");
   const shown = (option ?? asIs)?.flows ?? intended;
   const acts = option !== null && option.strategy !== "do_nothing";
+
+  // What is made here is hit when one of its components is, through any number of steps.
+  const parts = new Map<string, Flow[]>();
+  const makers = new Set(shown.filter((f) => f[2] === "production").map((f) => f[3]));
+  // A production that only the plan starts has no number yet: it goes by its product.
+  const extra = new Set(shown.filter((f) => f[2] === "production" && f[3] === f[1]).map((f) => f[3]));
+  for (const flow of shown)
+    if (makers.has(flow[0])) parts.set(flow[0], [...(parts.get(flow[0]) ?? []), flow]);
+  for (let before = -1; before !== hit.size; ) {
+    before = hit.size;
+    for (const [made, needs] of parts) if (needs.some((f) => hit.has(f[3]))) hit.add(made);
+  }
+  const label = (id: string) => (extra.has(id) ? `Making ${names[id]}` : (names[id] ?? "A source"));
 
   const together = (flows: Flow[]) => {
     const found = new Map<string, { order: string; source: string; goods: string[] }>();
@@ -57,7 +71,12 @@ export function supplyPath(analysis: Analysis, option: Option | null, most = 9):
     return at.reduce((a, b) => a + b, 0) / at.length;
   };
   const sources = [...new Set(kept.map((l) => l.source))]
-    .map((id) => ({ id, label: names[id] ?? "A source", hit: hit.has(id) }))
+    .map((id) => ({
+      id,
+      label: label(id),
+      hit: hit.has(id),
+      parts: (parts.get(id) ?? []).map((f) => `${f[4]} x ${names[f[1]] ?? "goods"} from ${label(f[3])}`),
+    }))
     .sort((a, b) => middle(a.id) - middle(b.id) || a.label.localeCompare(b.label));
   return { sources, orders, links: kept, hidden: concerned.length - orders.length };
 }

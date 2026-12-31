@@ -1,6 +1,6 @@
 """What a case analysis looks like when stored and shown: plain JSON, amounts as strings.
 
-Only what code decided is read back: the planner's flows (``flows_from``) and what a disruption
+Only what code decided is read back: the planner's flows (``solution_from``) and what a disruption
 changes (``finding_from``). Everything else is for people, never input to a decision.
 """
 
@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Any
 
 from tracer.modules.decisioning.domain.values import PlannedAction
-from tracer.modules.orchestration.application.situation import Finding, Situation
+from tracer.modules.orchestration.application.assembly import Finding, Situation
 from tracer.modules.reasoning.domain.abduction import Diagnosis, Hypothesis, Observation
 from tracer.modules.reasoning.domain.counterfactual import Attribution
 from tracer.modules.reasoning.domain.deduction import Outcome, net
@@ -18,6 +18,7 @@ from tracer.modules.reasoning.domain.network import NO_DISRUPTION, Disruption, F
 from tracer.modules.reasoning.domain.recovery import (
     Limits,
     Option,
+    Solution,
     Strategy,
     decide_by,
     made_later,
@@ -55,6 +56,16 @@ def outcome_view(outcome: Outcome, attributions: Sequence[Attribution] = ()) -> 
     return {
         "late_orders": len(outcome.late_orders),
         "penalty": money(outcome.penalty),
+        "productions": [
+            {
+                "label": p.label,
+                "product_id": p.product_id,
+                "quantity": number(p.quantity),
+                "ready_at": p.ready_at.isoformat(),
+                "because": list(p.because),
+            }
+            for p in outcome.productions
+        ],
         "orders": [
             {
                 "id": o.order_id,
@@ -89,6 +100,7 @@ def option_view(
         "strategy": option.strategy.value,
         "recommended": recommended,
         "spend": money(option.spend),
+        "saved": money(option.saved),
         "expected_total": money(option.expected_total),
         "worst_total": money(option.worst_total),
         "proven_optimal": option.proven_optimal,
@@ -111,6 +123,7 @@ def option_view(
         ],
         "flows": _flows_view(option.flows),
         "expedited": sorted(option.expedited),
+        "cancelled": sorted(option.cancelled),
     }
 
 
@@ -120,12 +133,14 @@ def _flows_view(flows: Sequence[Flow]) -> list[list[str]]:
     ]
 
 
-def flows_from(data: Mapping[str, Any]) -> tuple[Strategy, tuple[Flow, ...], frozenset[str]]:
+def solution_from(data: Mapping[str, Any]) -> tuple[Strategy, Solution]:
     flows = tuple(
         Flow(order, product, SourceKind(kind), source, Decimal(quantity))
         for order, product, kind, source, quantity in data["flows"]
     )
-    return Strategy(data["strategy"]), flows, frozenset(data["expedited"])
+    return Strategy(data["strategy"]), Solution(
+        flows, frozenset(data["expedited"]), frozenset(data.get("cancelled", ()))
+    )
 
 
 def limits_view(limits: Limits) -> Json:
@@ -240,6 +255,7 @@ def situation_view(situation: Situation) -> Json:
         "names": {s.id: s.label for s in network.shipments}
         | {lot.id: lot.label for lot in network.lots}
         | {o.supplier_id: o.label for o in network.offers}
+        | {p.id: p.label for p in network.productions if p.planned}
         | dict(network.products),
     }
 

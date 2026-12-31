@@ -75,7 +75,10 @@ export function Options({ data, me, shown, onShow, onChanged }: Props) {
                   {o.strategy === proposed && <em>proposed</em>}
                 </label>
               </th>
-              <td data-label="Spend now">{money(o.spend)}</td>
+              <td data-label="Spend now">
+                {money(o.spend)}
+                {saved(o) > 0 && <small>{money(o.saved!)} less to pay for what it cancels</small>}
+              </td>
               <td data-label="Late orders">
                 {o.likely.late_orders}
                 {o.made_later && o.made_later.length > 0 && (
@@ -94,7 +97,7 @@ export function Options({ data, me, shown, onShow, onChanged }: Props) {
         </tbody>
       </table>
       <p className="hint">
-        Totals are spend plus late penalties, weighted over{" "}
+        Totals are spend plus late penalties{items.some((o) => saved(o) > 0) && ", less what is cancelled"}, weighted over{" "}
         {items[0]?.scenarios.map((s) => `${s.name} (${s.percent}%)`).join(", ")}.
       </p>
       {mayPlan && (
@@ -130,18 +133,20 @@ export function Options({ data, me, shown, onShow, onChanged }: Props) {
   );
 }
 
+const saved = (o: Option) => Number(o.saved?.amount ?? 0);
+
 /** Spend and expected penalties end to end, and how much worse it can get. For the eye only: the
  *  numbers are in the row. */
 function Range({ option, most }: { option: Option; most: number }) {
-  const at = (amount: number) => `${(amount / most) * 100}%`;
-  const spend = Number(option.spend.amount);
+  const at = (amount: number) => `${(Math.max(amount, 0) / most) * 100}%`;
+  const spend = Number(option.spend.amount) - saved(option);
   const expected = Number(option.expected_total.amount);
   const worst = Number(option.worst_total.amount);
   return (
     <span className="range">
       <i className="plan" style={{ width: at(spend) }} />
-      <i className="late" style={{ left: at(spend), width: at(Math.max(expected - spend, 0)) }} />
-      <i className="whisker" style={{ left: at(expected), width: at(Math.max(worst - expected, 0)) }} />
+      <i className="late" style={{ left: at(spend), width: at(expected - Math.max(spend, 0)) }} />
+      <i className="whisker" style={{ left: at(expected), width: at(worst - Math.max(expected, 0)) }} />
     </span>
   );
 }

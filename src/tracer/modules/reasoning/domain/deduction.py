@@ -1,8 +1,9 @@
 """Deduction: what necessarily follows from the network, a disruption and a set of flows.
 
 ``net`` predicts who gets what if nobody intervenes: reservations are honoured, then free stock
-at the order's own site and inbound shipments serve orders earliest due date first. Sorting plus
-one pass over supplies: O((orders + supplies) log) per product.
+at the site that needs it and inbound shipments serve whoever needs them first. Products that are
+made here come after their components, so a late component makes the product late, and that the
+order. Sorting plus one pass over supplies: O((orders + supplies) log) per product.
 
 ``evaluate`` derives the consequences of *any* set of flows (lateness, penalties, cost) and every
 rule they break. It never trusts where the flows came from: the optimiser's plan is accepted only
@@ -14,21 +15,29 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_FLOOR, Decimal
 from typing import Final
 
 from tracer.modules.reasoning.domain.network import (
+    Consumer,
     Disruption,
     Flow,
     Network,
     Order,
+    Production,
     SourceKind,
     arrival,
+    making_order,
 )
 from tracer.shared.money import Money
+from tracer.shared.quantity import UNITS
 
 ZERO: Final = Decimal(0)
 DAY: Final = timedelta(days=1)
+_FINE: Final = Decimal("0.000001")  # of a kilogram, litre or metre
+
+type Arrivals = dict[str, list[tuple[datetime, str]]]  # consumer -> when and why it gets goods
+type Purchases = dict[tuple[str, str, str | None], Decimal]  # supplier, product, site -> wanted
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -45,10 +54,22 @@ class OrderOutcome:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class ProductionOutcome:
+    production_id: str
+    label: str
+    product_id: str
+    quantity: Decimal  # that somebody gets; the rest of a planned one is for stock
+    ready_at: datetime
+    because: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Outcome:
     orders: tuple[OrderOutcome, ...]
-    spend: Money  # transfers, expedites and purchases
+    spend: Money  # transfers, expedites, purchases, production and cancellation fees
+    saved: Money  # what cancelled purchases need not cost
     violations: tuple[str, ...]  # "RULE: explanation"; empty when the flows are possible
+    productions: tuple[ProductionOutcome, ...] = ()
 
     @property
     def penalty(self) -> Money:
@@ -59,7 +80,7 @@ class Outcome:
 
     @property
     def total_cost(self) -> Money:
-        return self.spend + self.penalty
+        return self.spend + self.penalty - self.saved
 
     @property
     def late_orders(self) -> tuple[OrderOutcome, ...]:
@@ -85,60 +106,99 @@ def net(network: Network, disruption: Disruption) -> tuple[Flow, ...]:
     for shipment in network.shipments:
         for product, quantity in shipment.carries.items():
             left[SourceKind.SHIPMENT, shipment.id, product] = quantity
-    need = {(o.id, p): q for o in network.orders for p, q in o.needs.items()}
+    planned = [p for p in making_order(network.productions) if p.planned]
+    consumers: dict[str, tuple[datetime, Consumer]] = {o.id: (o.due_at, o) for o in network.orders}
+    consumers |= {p.id: (p.starts_at, p) for p in planned}
+    need = {(i, p): q for i, (_, c) in consumers.items() for p, q in c.needs.items()}
+    got: dict[str, list[datetime]] = defaultdict(list)  # production -> when its components come
 
-    def take(order_id: str, product: str, kind: SourceKind, source: str, most: Decimal) -> None:
-        quantity = min(most, left.get((kind, source, product), ZERO), need[order_id, product])
+    def take(
+        to: str, product: str, kind: SourceKind, source: str, most: Decimal, at: datetime
+    ) -> None:
+        quantity = min(most, left.get((kind, source, product), ZERO), need[to, product])
         if quantity > ZERO:
             left[kind, source, product] -= quantity
-            need[order_id, product] -= quantity
-            flows.append(Flow(order_id, product, kind, source, quantity))
+            need[to, product] -= quantity
+            got[to].append(at)
+            flows.append(Flow(to, product, kind, source, quantity))
 
-    orders = {o.id: o for o in network.orders}
     for reservation in network.reservations:
-        reserved = lots.get(reservation.lot_id)
-        if (
-            reserved is not None
-            and reservation.order_id in orders
-            and reserved.product_id in orders[reservation.order_id].needs
-        ):
+        lot_id, to = reservation.lot_id, reservation.order_id
+        if lot_id in lots and (to, lots[lot_id].product_id) in need:
             take(
-                reservation.order_id,
-                reserved.product_id,
+                to,
+                lots[lot_id].product_id,
                 SourceKind.LOT,
-                reserved.id,
+                lot_id,
                 reservation.quantity,
+                network.now,
             )
+    ready = {
+        s.id: arrival(network, disruption, s, expedited=False) for s in network.shipments
+    }  # and below: every production
     for flow in network.promised:
+        if flow.source is SourceKind.PRODUCTION:
+            continue  # once it is known how much of it there will be
         if flow.source is SourceKind.OFFER:  # bought earlier: it comes unless the supplier fails
             if flow.source_id in disruption.unavailable_suppliers:
                 continue
             left[flow.source, flow.source_id, flow.product_id] = flow.quantity
         if (flow.order_id, flow.product_id) in need:
-            take(flow.order_id, flow.product_id, flow.source, flow.source_id, flow.quantity)
+            at = ready.get(flow.source_id, network.now)
+            take(flow.order_id, flow.product_id, flow.source, flow.source_id, flow.quantity, at)
     # What is reserved for an order outside this network must not be given away either.
     for reservation in network.reservations:
-        lot_left = lots.get(reservation.lot_id)
-        if lot_left is not None and reservation.order_id not in orders:
-            left[SourceKind.LOT, lot_left.id, lot_left.product_id] -= reservation.quantity
+        outside = lots.get(reservation.lot_id)
+        if outside is not None and reservation.order_id not in consumers:
+            left[SourceKind.LOT, outside.id, outside.product_id] -= reservation.quantity
 
     supplies: dict[str, list[tuple[datetime, SourceKind, str, str | None]]] = defaultdict(list)
     for lot in lots.values():
         supplies[lot.product_id].append((network.now, SourceKind.LOT, lot.id, lot.site_id))
     for shipment in network.shipments:
-        at = arrival(network, disruption, shipment, expedited=False)
         for product in shipment.carries:
-            supplies[product].append((at, SourceKind.SHIPMENT, shipment.id, shipment.site_id))
-    for available in supplies.values():
-        available.sort(key=lambda s: (s[0], s[1], s[2]))
-    for order in sorted(network.orders, key=lambda o: (o.due_at, o.id)):
-        for product in order.needs:
-            for _, kind, source, site in supplies[product]:
-                if need[order.id, product] == ZERO:
+            supplies[product].append(
+                (ready[shipment.id], SourceKind.SHIPMENT, shipment.id, shipment.site_id)
+            )
+    waiting: dict[str, list[tuple[datetime, str]]] = defaultdict(list)
+    for i, (when, consumer) in consumers.items():
+        for product in consumer.needs:
+            waiting[product].append((when, i))
+    makers: dict[str, list[Production]] = defaultdict(list)
+    for production in planned:
+        makers[production.product_id].append(production)
+
+    for product in [*(p for p in waiting if p not in makers), *makers]:  # components first
+        for m in makers.get(product, ()):
+            ready[m.id] = max([m.starts_at, network.now, *got[m.id]]) + m.takes
+            left[SourceKind.PRODUCTION, m.id, product] = _makeable(network, m, need)
+            supplies[product].append((ready[m.id], SourceKind.PRODUCTION, m.id, m.site_id))
+        for flow in network.promised:
+            made_here = flow.source is SourceKind.PRODUCTION and flow.source_id in ready
+            if made_here and flow.product_id == product and (flow.order_id, product) in need:
+                at = ready[flow.source_id]
+                take(flow.order_id, product, flow.source, flow.source_id, flow.quantity, at)
+        available = sorted(supplies[product], key=lambda s: (s[0], s[1], s[2]))
+        for _, i in sorted(waiting[product]):
+            site = consumers[i][1].site_id
+            for at, kind, source, there in available:
+                if need[i, product] == ZERO:
                     break
-                if site is None or order.site_id is None or site == order.site_id:
-                    take(order.id, product, kind, source, need[order.id, product])
+                if there is None or site is None or there == site:
+                    take(i, product, kind, source, need[i, product], at)
     return tuple(flows)
+
+
+def _makeable(
+    network: Network, m: Production, missing: Mapping[tuple[str, str], Decimal]
+) -> Decimal:
+    """What the components a production got are enough for."""
+    enough_for = (m.possible_from(c, q - missing[m.id, c]) for c, q in m.needs.items())
+    most = min([m.quantity, *enough_for])
+    unit = UNITS.get(network.units.get(m.product_id, ""))
+    return most.quantize(
+        _FINE if unit is not None and not unit.integral else Decimal(1), ROUND_FLOOR
+    )
 
 
 def evaluate(
@@ -146,25 +206,29 @@ def evaluate(
     disruption: Disruption,
     flows: Iterable[Flow],
     expedited: frozenset[str] = frozenset(),
+    cancelled: frozenset[str] = frozenset(),
 ) -> Outcome:
     flows = tuple(flows)
-    orders = {o.id: o for o in network.orders}
+    consumers = network.consumers
     lots = {lot.id: lot for lot in network.lots}
     sites = {s.id: s for s in network.sites}
     shipments = {s.id: s for s in network.shipments}
     offers = {(o.supplier_id, o.product_id): o for o in network.offers}
+    productions = {p.id: p for p in network.productions}
     labels = {lot.id: lot.label for lot in network.lots}
     labels |= {s.id: s.label for s in network.shipments}
     labels |= {o.supplier_id: o.label for o in network.offers}
+    labels |= {p.id: p.label for p in network.productions}
     violations: list[str] = []
 
     def label(source_id: str) -> str:
         return labels.get(source_id, "a source that is no longer available")
 
-    spend = Money(ZERO, network.currency)
+    spend = saved = Money(ZERO, network.currency)
     used: dict[tuple[SourceKind, str, str], Decimal] = defaultdict(lambda: ZERO)
     served: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
-    arrives: dict[str, list[tuple[datetime, str]]] = defaultdict(list)
+    arrives: Arrivals = defaultdict(list)
+    wanted: Purchases = defaultdict(lambda: ZERO)
 
     for shipment_id in sorted(expedited):
         shipment = shipments.get(shipment_id)
@@ -174,7 +238,7 @@ def evaluate(
             spend = spend + shipment.expedite_cost
 
     for flow in flows:
-        order = orders.get(flow.order_id)
+        order = consumers.get(flow.order_id)
         if order is None or flow.product_id not in order.needs:
             violations.append(
                 "DEMAND_EXISTS: "
@@ -187,6 +251,12 @@ def evaluate(
             continue
         used[flow.source, flow.source_id, flow.product_id] += flow.quantity
         served[flow.order_id, flow.product_id] += flow.quantity
+        if (
+            isinstance(order, Production)
+            and not order.planned
+            and flow.source not in (SourceKind.LOT, SourceKind.OFFER)
+        ):
+            violations.append(f"NEW_PRODUCTION: {order.label} can use stock and purchases only")
         if flow.source is SourceKind.LOT:
             lot = lots.get(flow.source_id)
             if lot is None or lot.product_id != flow.product_id:
@@ -205,47 +275,117 @@ def evaluate(
                 spend = spend + site.transfer_cost_per_unit * flow.quantity
                 at = network.now + timedelta(days=site.transfer_days)
                 why = f"{lot.label} is transferred from {site.label} in {site.transfer_days} d"
-        elif flow.source is SourceKind.SHIPMENT:
-            shipment = shipments.get(flow.source_id)
-            if shipment is None:
-                violations.append(
-                    f"SOURCE_EXISTS: {label(flow.source_id)} cannot serve {order.label}"
-                )
-                continue
-            if (
-                order.site_id is not None
-                and shipment.site_id is not None
-                and shipment.site_id != order.site_id
-            ):
-                violations.append(f"DESTINATION: {shipment.label} does not go to {order.label}")
-            at = arrival(network, disruption, shipment, expedited=shipment.id in expedited)
-            why = f"{shipment.label} arrives {at:%d %b}"
-        else:
+        elif flow.source is SourceKind.OFFER:
             offer = offers.get((flow.source_id, flow.product_id))
             if offer is None or offer.supplier_id in disruption.unavailable_suppliers:
                 violations.append(f"SOURCE_EXISTS: {label(flow.source_id)} cannot supply this now")
                 continue
-            spend = spend + offer.unit_price * flow.quantity
+            wanted[offer.supplier_id, offer.product_id, order.site_id] += flow.quantity
             at = network.now + timedelta(days=offer.lead_time_days)
             why = f"{offer.label} delivers in {offer.lead_time_days} d"
+        else:
+            source = (
+                shipments.get(flow.source_id)
+                if flow.source is SourceKind.SHIPMENT
+                else productions.get(flow.source_id)
+            )
+            if source is None or (
+                isinstance(source, Production) and source.product_id != flow.product_id
+            ):
+                violations.append(
+                    f"SOURCE_EXISTS: {label(flow.source_id)} cannot serve {order.label}"
+                )
+                continue
+            if None not in (order.site_id, source.site_id) and source.site_id != order.site_id:
+                violations.append(f"DESTINATION: {source.label} does not go to {order.label}")
+            if isinstance(source, Production):
+                continue  # when it is ready is known only after its components: below
+            if source.id in cancelled:
+                violations.append(f"CANCELLED: {order.label} counts on {source.label}")
+            at = arrival(network, disruption, source, expedited=source.id in expedited)
+            why = f"{source.label} arrives {at:%d %b}"
         arrives[flow.order_id].append((at, why))
 
-    capacity = capacities(network)
-    for (kind, source, product), quantity in used.items():
-        if quantity > capacity.get((kind, source, product), ZERO):
+    bought: dict[tuple[str, str], Decimal] = defaultdict(lambda: ZERO)
+    for (supplier, product, _), quantity in wanted.items():  # one purchase per place it goes to
+        offer = offers[supplier, product]
+        size = offer.order_size(quantity)
+        bought[supplier, product] += size
+        spend = spend + offer.cost(size)
+    for (supplier, product), quantity in bought.items():
+        if quantity > offers[supplier, product].available:
             violations.append(
-                f"CONSERVATION: {quantity} taken from {label(source)}, "
-                f"which has {capacity.get((kind, source, product), ZERO)}"
+                f"SUPPLY: {label(supplier)} can deliver {offers[supplier, product].available}, "
+                f"{quantity} would have to be bought"
             )
-    for offer in network.offers:
-        bought = used.get((SourceKind.OFFER, offer.supplier_id, offer.product_id), ZERO)
-        if ZERO < bought < offer.minimum_order:
+
+    replaced: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    for shipment_id in sorted(cancelled):
+        shipment = shipments.get(shipment_id)
+        if shipment is None or shipment.cancel_fee is None or shipment.value is None:
+            violations.append(f"CANCEL_POSSIBLE: {label(shipment_id)} cannot be cancelled")
+            continue
+        spend, saved = spend + shipment.cancel_fee, saved + shipment.value
+        for product, quantity in shipment.carries.items():
+            replaced[product] += quantity
+    for product, quantity in replaced.items():
+        # Goods nobody ordered yet have a purpose too: a plan replaces a purchase, never drops it.
+        instead = sum((q for (_, p, _), q in wanted.items() if p == product), ZERO)
+        if instead < quantity:
             violations.append(
-                f"MINIMUM_ORDER: {offer.label} sells at least {offer.minimum_order}, not {bought}"
+                f"REPLACED: {quantity} of {network.products[product]} would be cancelled, "
+                f"only {instead} bought instead"
+            )
+
+    capacity = capacities(network)
+    for (kind, source_id, product), quantity in used.items():
+        if kind is not SourceKind.OFFER and quantity > capacity.get(
+            (kind, source_id, product), ZERO
+        ):
+            violations.append(
+                f"CONSERVATION: {quantity} taken from {label(source_id)}, "
+                f"which has {capacity.get((kind, source_id, product), ZERO)}"
             )
     for (order_id, product), quantity in served.items():
-        if quantity > orders[order_id].needs[product]:
-            violations.append(f"NO_OVER_DELIVERY: {orders[order_id].label} gets too much")
+        to = consumers[order_id]
+        if quantity > (to.most_of(product) if isinstance(to, Production) else to.needs[product]):
+            violations.append(f"NO_OVER_DELIVERY: {to.label} gets too much")
+
+    made = []
+    given = defaultdict(list)
+    for flow in flows:
+        if flow.source is SourceKind.PRODUCTION and flow.order_id in consumers:
+            given[flow.source_id].append(flow)
+    for m in making_order(network.productions):
+        quantity = used[SourceKind.PRODUCTION, m.id, m.product_id]
+        if quantity == ZERO:
+            continue
+        for component, need in m.needs.items():
+            if served[m.id, component] * m.batch < need * quantity:
+                violations.append(
+                    f"COMPONENTS: {m.label} does not get enough "
+                    f"{network.products[component]} for {quantity}"
+                )
+        if m.cost_per_unit is not None:
+            spend = spend + m.cost_per_unit * quantity
+        last, why = max(arrives[m.id], default=(network.now, ""))
+        begins = max(m.starts_at, network.now, last)
+        ready = begins + m.takes
+        text = f"{m.label} is ready {ready:%d %b}"
+        if last > max(m.starts_at, network.now):
+            text += f", because {why}"
+        for flow in given[m.id]:
+            arrives[flow.order_id].append((ready, text))
+        made.append(
+            ProductionOutcome(
+                production_id=m.id,
+                label=m.label,
+                product_id=m.product_id,
+                quantity=quantity,
+                ready_at=ready,
+                because=_reasons(arrives[m.id]),
+            )
+        )
 
     return Outcome(
         orders=tuple(
@@ -253,7 +393,9 @@ def evaluate(
             for o in sorted(network.orders, key=lambda o: (o.due_at, o.label))
         ),
         spend=spend,
+        saved=saved,
         violations=tuple(dict.fromkeys(violations)),
+        productions=tuple(made),
     )
 
 
@@ -261,7 +403,7 @@ def capacities(network: Network) -> dict[tuple[SourceKind, str, str], Decimal]:
     """How much each source has to give, per product."""
     lots = {lot.id: lot for lot in network.lots}
     capacity = {(SourceKind.LOT, i, lot.product_id): lot.quantity for i, lot in lots.items()}
-    known = {o.id for o in network.orders}
+    known = network.consumers
     for r in network.reservations:  # promised to orders outside this network: not ours to give
         if r.order_id not in known and r.lot_id in lots:
             capacity[SourceKind.LOT, r.lot_id, lots[r.lot_id].product_id] -= r.quantity
@@ -270,7 +412,16 @@ def capacities(network: Network) -> dict[tuple[SourceKind, str, str], Decimal]:
     capacity |= {
         (SourceKind.OFFER, o.supplier_id, o.product_id): o.available for o in network.offers
     }
+    capacity |= {
+        (SourceKind.PRODUCTION, p.id, p.product_id): p.quantity for p in network.productions
+    }
     return capacity
+
+
+def _reasons(arrives: Iterable[tuple[datetime, str]]) -> tuple[str, ...]:
+    """What decides the date first."""
+    latest_first = sorted(arrives, key=lambda a: a[0], reverse=True)
+    return tuple(dict.fromkeys(why for _, why in latest_first))
 
 
 def _order_outcome(
@@ -286,8 +437,7 @@ def _order_outcome(
     }
     complete = None if short else max((at for at, _ in arrives), default=network.now)
     late = network.horizon_days if complete is None else late_by(order.due_at, complete)
-    because = [why for _, why in sorted(arrives, key=lambda a: a[0], reverse=True)]
-    because += [f"no supply for {q} of {network.products[p]}" for p, q in short.items()]
+    missing = [f"no supply for {q} of {network.products[p]}" for p, q in short.items()]
     return OrderOutcome(
         order_id=order.id,
         label=order.label,
@@ -297,5 +447,5 @@ def _order_outcome(
         late_days=late,
         short=short,
         penalty=order.penalty_per_day * Decimal(late),
-        because=tuple(dict.fromkeys(because)),
+        because=tuple(dict.fromkeys([*_reasons(arrives), *missing])),
     )

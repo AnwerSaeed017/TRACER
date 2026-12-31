@@ -37,12 +37,19 @@ class ActionKind(StrEnum):
     EXPEDITE_SHIPMENT = "expedite_shipment"
     SWITCH_SUPPLIER = "switch_supplier"
     SPLIT_SHIPMENT = "split_shipment"
+    PRODUCE = "produce"
+    CANCEL_PURCHASE = "cancel_purchase"
     NOTIFY_CUSTOMER = "notify_customer"
 
 
 # Actions that move goods must say which product and how much.
 GOODS_ACTIONS: Final = frozenset(
-    {ActionKind.REALLOCATE_INVENTORY, ActionKind.SWITCH_SUPPLIER, ActionKind.SPLIT_SHIPMENT}
+    {
+        ActionKind.REALLOCATE_INVENTORY,
+        ActionKind.SWITCH_SUPPLIER,
+        ActionKind.SPLIT_SHIPMENT,
+        ActionKind.PRODUCE,
+    }
 )
 
 

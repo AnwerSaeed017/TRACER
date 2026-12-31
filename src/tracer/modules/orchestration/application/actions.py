@@ -4,6 +4,10 @@ An option says where each order's goods come from. Actions are only the *differe
 these systems already have: stock already reserved for an order is not reserved again, stock
 taken from another order is released first, and an order that keeps what it would get anyway is
 left alone unless the plan takes goods from the same lot.
+
+Goods go to an order or to a production order; the payload says which with ``order`` or
+``production``. A new production takes its components from the stock where it is made, so only what
+has to be brought there or bought for it is an action of its own.
 """
 
 from collections import defaultdict
@@ -17,12 +21,12 @@ from tracer.modules.decisioning.application.supply_holds import Hold
 from tracer.modules.decisioning.domain.values import ActionKind, PlannedAction
 from tracer.modules.execution.application.plan_executor import ActionRequest
 from tracer.modules.execution.domain.values import TargetSystem
-from tracer.modules.orchestration.application.situation import Situation
+from tracer.modules.orchestration.application.assembly import Situation
 from tracer.modules.reasoning.domain.deduction import net
-from tracer.modules.reasoning.domain.network import SourceKind
+from tracer.modules.reasoning.domain.network import Network, Production, SourceKind
 from tracer.modules.reasoning.domain.recovery import Option, Strategy
 from tracer.shared.identifiers import ProductId
-from tracer.shared.quantity import EACH, Quantity, unit_of_measure
+from tracer.shared.quantity import EACH, Quantity, UnitOfMeasure, unit_of_measure
 
 ZERO: Final = Decimal(0)
 
@@ -42,6 +46,8 @@ OPERATIONS: Final[Mapping[str, Operation]] = {
     "release_inbound": Operation(ActionKind.REALLOCATE_INVENTORY, TargetSystem.ERP, True),
     "expedite_shipment": Operation(ActionKind.EXPEDITE_SHIPMENT, TargetSystem.ERP, False),
     "create_purchase_order": Operation(ActionKind.SWITCH_SUPPLIER, TargetSystem.ERP, False),
+    "create_production_order": Operation(ActionKind.PRODUCE, TargetSystem.ERP, False),
+    "cancel_purchase": Operation(ActionKind.CANCEL_PURCHASE, TargetSystem.ERP, False),
     "notify_customer": Operation(ActionKind.NOTIFY_CUSTOMER, TargetSystem.ERP, False),
 }
 
@@ -50,20 +56,27 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
     network, keys = situation.network, situation.keys
     lots = {lot.id: lot for lot in network.lots}
     sites = {s.id: s for s in network.sites}
-    orders = {o.id: o for o in network.orders}
+    orders = network.consumers
+    new = {p.id: p for p in network.productions if not p.planned}
+    offers = {(o.supplier_id, o.product_id): o for o in network.offers}
     labels = {s.id: s.label for s in network.shipments}
     labels |= {lot.id: lot.label for lot in network.lots}
     labels |= {o.supplier_id: o.label for o in network.offers}
+    labels |= {p.id: p.label for p in network.productions}
     found: list[PlannedAction] = []
 
+    def to(consumer: str) -> dict[str, str]:
+        kind = "production" if isinstance(orders[consumer], Production) else "order"
+        return {} if consumer in new else {kind: keys[consumer]}
+
     def goods(operation: str, text: str, product: str, amount: Decimal, **where: str) -> None:
-        unit = network.units.get(product)
+        unit = unit_of_measure(network.units.get(product, EACH.code))
         found.append(
             PlannedAction(
                 OPERATIONS[operation].kind,
-                text.replace("{q}", f"{amount.normalize():f} x {network.products[product]}"),
+                text.replace("{q}", quantity_text(amount, unit, network.products[product])),
                 ProductId(UUID(product)),
-                Quantity(amount, unit_of_measure(unit) if unit else EACH),
+                Quantity(amount, unit),
                 (("operation", operation), ("product", keys[product]), *where.items()),
             )
         )
@@ -75,6 +88,7 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
                 reserved[r.lot_id, r.order_id] += r.quantity
         wanted: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
         bought: dict[tuple[str, str, str | None], Decimal] = defaultdict(Decimal)
+        made: dict[str, Decimal] = defaultdict(Decimal)
         default = {(f.order_id, f.product_id, f.source_id): f.quantity
                    for f in net(network, situation.disruption)}  # fmt: skip
         inbound = []
@@ -88,6 +102,8 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
             elif flow.source is SourceKind.OFFER:
                 site = orders[flow.order_id].site_id
                 bought[flow.source_id, flow.product_id, site] += flow.quantity
+            elif flow.source is SourceKind.PRODUCTION and flow.source_id in new:
+                made[flow.source_id] += flow.quantity
             elif default.get((flow.order_id, flow.product_id, flow.source_id)) != flow.quantity:
                 inbound.append(flow)
 
@@ -96,7 +112,7 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
                 order = orders[order_id]
                 goods(
                     "release_stock", f"Release {{q}} in {labels[lot_id]} from {order.label}",
-                    lots[lot_id].product_id, less, lot=keys[lot_id], order=keys[order_id],
+                    lots[lot_id].product_id, less, lot=keys[lot_id], **to(order_id),
                 )  # fmt: skip
         # What an earlier plan arranged and the import may not show yet, unless it is still used.
         now_from = {(f.order_id, f.product_id, f.source_id): f.quantity for f in option.flows}
@@ -106,16 +122,16 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
             if less <= ZERO or hold.order_id not in orders or hold.source_id not in keys:
                 continue
             order, held_in = orders[hold.order_id], labels[hold.source_id]
-            if hold.kind == SourceKind.SHIPMENT:
+            if hold.kind in (SourceKind.SHIPMENT, SourceKind.PRODUCTION):
+                where = {hold.kind.replace("production", "from_production"): keys[hold.source_id]}
                 goods(
                     "release_inbound", f"Release {{q}} arriving with {held_in} from {order.label}",
-                    hold.product_id, less,
-                    shipment=keys[hold.source_id], order=keys[hold.order_id],
+                    hold.product_id, less, **where, **to(hold.order_id),
                 )  # fmt: skip
             elif hold.kind == SourceKind.LOT and (hold.source_id, hold.order_id) not in reserved:
                 goods(
                     "release_stock", f"Release {{q}} in {held_in} from {order.label}",
-                    hold.product_id, less, lot=keys[hold.source_id], order=keys[hold.order_id],
+                    hold.product_id, less, lot=keys[hold.source_id], **to(hold.order_id),
                 )  # fmt: skip
         for (lot_id, order_id), total in sorted(wanted.items()):
             lot, order = lots[lot_id], orders[order_id]
@@ -125,40 +141,57 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
             ):
                 continue
             if order.site_id is None or order.site_id == lot.site_id:
+                if order_id in new:
+                    continue  # its production order takes them
                 goods(
                     "reserve_stock", f"Reserve {{q}} in {lot.label} for {order.label}",
-                    lot.product_id, more, lot=keys[lot_id], order=keys[order_id],
+                    lot.product_id, more, lot=keys[lot_id], **to(order_id),
                 )  # fmt: skip
             else:
                 source, target = sites[lot.site_id], sites[order.site_id]
                 goods(
                     "transfer_stock",
                     f"Transfer {{q}} from {source.label} to {target.label} for {order.label}",
-                    lot.product_id, more, lot=keys[lot_id], order=keys[order_id],
+                    lot.product_id, more, lot=keys[lot_id], **to(order_id),
                     from_site=keys[source.id], to_site=keys[target.id],
                 )  # fmt: skip
         for flow in inbound:
-            order = orders[flow.order_id]
+            order, made_here = orders[flow.order_id], flow.source is SourceKind.PRODUCTION
+            comes = "made by" if made_here else "arriving with"
+            where = {"from_production" if made_here else "shipment": keys[flow.source_id]}
             goods(
                 "allocate_inbound",
-                f"Allocate {{q}} arriving with {labels[flow.source_id]} to {order.label}",
-                flow.product_id, flow.quantity,
-                shipment=keys[flow.source_id], order=keys[flow.order_id],
+                f"Allocate {{q}} {comes} {labels[flow.source_id]} to {order.label}",
+                flow.product_id, flow.quantity, **where, **to(flow.order_id),
             )  # fmt: skip
-        for (supplier, product, to), total in sorted(bought.items(), key=str):
-            where = {"to_site": keys[to]} if to else {}
+        for (supplier, product, site), wanted_there in sorted(bought.items(), key=str):
+            size = offers[supplier, product].order_size(wanted_there)
+            rest = f" ({number_text(size - wanted_there)} of it for stock)"
             goods(
                 "create_purchase_order",
-                f"Buy {{q}} from {labels[supplier]}" + (f" for {sites[to].label}" if to else ""),
-                product, total, supplier=keys[supplier], **where,
+                f"Buy {{q}} from {labels[supplier]}"
+                + (f" for {sites[site].label}" if site else "")
+                + (rest if size > wanted_there else ""),
+                product, size, supplier=keys[supplier], **({"to_site": keys[site]} if site else {}),
+            )  # fmt: skip
+        for production, total in sorted(made.items()):
+            p = new[production]
+            goods(
+                "create_production_order",
+                "Make {q}" + (f" in {sites[p.site_id].label}" if p.site_id else ""),
+                p.product_id, total, **({"to_site": keys[p.site_id]} if p.site_id else {}),
             )  # fmt: skip
         found += [
             PlannedAction(
-                ActionKind.EXPEDITE_SHIPMENT,
-                f"Expedite {labels[s]}",
-                parameters=(("operation", "expedite_shipment"), ("shipment", keys[s])),
+                OPERATIONS[operation].kind,
+                f"{verb} {labels[s]}",
+                parameters=(("operation", operation), ("shipment", keys[s])),
             )
-            for s in sorted(option.expedited)
+            for operation, verb, which in (
+                ("expedite_shipment", "Expedite", option.expedited),
+                ("cancel_purchase", "Cancel the purchase that comes with", option.cancelled),
+            )
+            for s in sorted(which)
         ]
     for late in option.likely.late_orders:
         when = f"{late.complete_at:%d %b %Y}" if late.complete_at else "not known yet"
@@ -193,8 +226,25 @@ def request_for(index: int, action: PlannedAction) -> ActionRequest:
     )
 
 
-def holds_for(option: Option) -> list[Hold]:
-    return [
+def holds_for(option: Option, network: Network) -> list[Hold]:
+    holds = [
         Hold(f.source.value, f.source_id, f.product_id, f.order_id, f.quantity)
         for f in option.flows
     ]
+    # Nobody else may count on what is going to be cancelled.
+    holds += [
+        Hold(SourceKind.SHIPMENT.value, s.id, product, s.id, quantity)
+        for s in network.shipments
+        if s.id in option.cancelled
+        for product, quantity in s.carries.items()
+    ]
+    return holds
+
+
+def number_text(amount: Decimal) -> str:
+    return f"{amount.normalize():f}"
+
+
+def quantity_text(amount: Decimal, unit: UnitOfMeasure, product: str) -> str:
+    """40 x Pump P9, 2.5 KG of Steel sheet"""
+    return f"{number_text(amount)} {'x' if unit is EACH else f'{unit} of'} {product}"

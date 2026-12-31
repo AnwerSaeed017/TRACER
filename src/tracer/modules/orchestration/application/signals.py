@@ -8,7 +8,7 @@ import re
 from collections.abc import Sequence
 from typing import Final, Protocol
 
-from tracer.modules.orchestration.application.situation import Situation
+from tracer.modules.orchestration.application.assembly import Situation
 from tracer.modules.reasoning.domain.abduction import Observation, shared_factor
 from tracer.modules.reasoning.domain.causes import SIGNALS
 from tracer.modules.retrieval.domain.passages import Passage

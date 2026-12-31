@@ -26,6 +26,7 @@ export function SupplyPath({ analysis, option }: { analysis: Analysis; option: O
   const curve = (a: number, b: number) => `M0 ${a} C50 ${a} 50 ${b} 100 ${b}`;
   const cause = analysis.situation!.named[0]?.label ?? "The disruption";
   const related = links.filter((l) => l.source === chosen || l.order === chosen);
+  const parts = sources.find((s) => s.id === chosen)?.parts ?? [];
   const dim = (l: Link) => chosen !== null && l.source !== chosen && l.order !== chosen;
   const label = (id: string) =>
     sources.find((s) => s.id === id)?.label ?? orders.find((o) => o.order.id === id)?.order.label;
@@ -96,6 +97,7 @@ export function SupplyPath({ analysis, option }: { analysis: Analysis; option: O
                   {l.goods} from {label(l.source)} for {label(l.order)}: {STATES[l.state]}
                 </li>
               ))}
+              {parts.length > 0 && <li>Made here from {parts.join(", ")}</li>}
             </ul>
           ) : (
             <p className="hint">

@@ -184,6 +184,9 @@ function Worth({ data, plan }: { data: Case; plan: Plan }) {
   const saves = Number(nothing.expected_total.amount) - Number(proposal.expected_total.amount);
   const rows: [string, string | number, string | number][] = [
     ["Spend now", money(nothing.spend), money(proposal.spend)],
+    ...(proposal.saved && Number(proposal.saved.amount) > 0
+      ? [["Not to be paid any more", "", money(proposal.saved)] as [string, string, string]]
+      : []),
     ["Expected total", money(nothing.expected_total), money(proposal.expected_total)],
     ["Worst case", money(nothing.worst_total), money(proposal.worst_total)],
     ["Late orders", nothing.likely.late_orders, proposal.likely.late_orders],

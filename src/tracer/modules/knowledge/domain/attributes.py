@@ -15,12 +15,12 @@ Stored values (JSON):
     datetime        "2026-11-05T09:00:00+00:00"
     enum            "reefer"                   (one of the declared values)
     money           {"amount": "120.50", "currency": "USD"}
-    quantity        {"amount": "20", "unit": "EACH"}   (unit of the declared dimension)
+    quantity        {"amount": "20", "unit": "EACH"}   (of the declared dimension, if one is)
 """
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -80,7 +80,7 @@ class AttributeDefinition:
     maximum: Decimal | None = None
     exclusive_minimum: bool = False  # "greater than" instead of "at least": positive amounts
     values: tuple[str, ...] = ()  # enum only
-    dimension: Dimension | None = None  # quantity only
+    dimension: Dimension | None = None  # quantity only; None: any unit
     description: str = ""
 
     def __post_init__(self) -> None:
@@ -150,12 +150,14 @@ class AttributeDefinition:
                     f"{self.name}: dimension applies to quantity attributes only"
                 )
             return
+        if self.dimension is None:
+            return
         try:
             object.__setattr__(self, "dimension", Dimension(str(self.dimension)))
         except ValueError:
             dimensions = ", ".join(d.value for d in Dimension)
             raise InvalidValueError(
-                f"{self.name}: a quantity needs a dimension ({dimensions})"
+                f"{self.name}: the dimension of a quantity is one of {dimensions}"
             ) from None
 
     # ------------------------------------------------------------------ values
@@ -217,6 +219,13 @@ class AttributeDefinition:
     def same_contract_as(self, other: "AttributeDefinition") -> bool:
         """Equal in everything that affects which values are valid (description excluded)."""
         return self.to_json() | {"description": ""} == other.to_json() | {"description": ""}
+
+    def accepts_all_of(self, older: "AttributeDefinition") -> bool:
+        """Every value valid under ``older`` is valid here: the same contract, or one that no
+        longer insists on a dimension."""
+        return self.same_contract_as(
+            older if self.dimension is not None else replace(older, dimension=None)
+        )
 
 
 # ---------------------------------------------------------------------- value checks
@@ -311,9 +320,8 @@ def _quantity(definition: AttributeDefinition, value: object) -> str | None:
         quantity = Quantity.of(pair[0], pair[1])
     except InvalidValueError as error:
         return str(error)
-    if quantity.unit.dimension is not definition.dimension:
-        dimension = definition.dimension.value if definition.dimension else "?"
-        return f"unit {quantity.unit} is not a {dimension} unit"
+    if definition.dimension is not None and quantity.unit.dimension is not definition.dimension:
+        return f"unit {quantity.unit} is not a {definition.dimension.value} unit"
     return _bounded(definition, quantity.amount)
 
 

@@ -1,40 +1,37 @@
 """Product-specific packaging conversion.
 
 How many units a pallet or box holds is a fact about one product, not a law of units: a
-pallet of product P9 may hold 48 boxes while a pallet of P12 holds 20. So this conversion
-names its product and is used explicitly; ``Quantity.convert_to`` never guesses it.
+pallet of product P9 may hold 48 boxes while a pallet of P12 holds 20. So this conversion is
+given the packages of its product; ``Quantity.convert_to`` never guesses them.
 """
 
-from dataclasses import dataclass
+from collections.abc import Mapping
 
-from tracer.shared.errors import IncompatibleUnitsError, InvalidValueError
-from tracer.shared.identifiers import ProductId
+from tracer.shared.errors import IncompatibleUnitsError
 from tracer.shared.quantity import Quantity, UnitOfMeasure
 
 
-@dataclass(frozen=True, slots=True)
-class PackagingConversion:
-    """One ``package`` of ``product_id`` contains ``contents`` (1 PALLET of P9 = 48 BOX)."""
+def in_unit(quantity: Quantity, unit: UnitOfMeasure, contents: Mapping[str, Quantity]) -> Quantity:
+    """3 PALLET -> 144 EACH, 1500 G -> 1.5 KG, 48 EACH -> 1 PALLET. ``contents``: package code ->
+    what one of it holds. Refused if nobody said what a package holds, or if the result would be
+    part of a piece."""
+    if quantity.unit == unit:
+        return quantity
+    if quantity.unit.code in contents:
+        return in_unit(_unpacked(quantity, contents), unit, _without(contents, quantity.unit))
+    if unit.code in contents:
+        one = in_unit(Quantity.of(1, unit), quantity.unit, contents)
+        return Quantity(quantity.amount / one.amount, unit)
+    if quantity.unit.factor_to_base is None or unit.factor_to_base is None:
+        raise IncompatibleUnitsError(quantity.unit.code, unit.code)
+    return quantity.convert_to(unit)
 
-    product_id: ProductId
-    package: UnitOfMeasure
-    contents: Quantity
 
-    def __post_init__(self) -> None:
-        if not self.contents.is_positive:
-            raise InvalidValueError("a package must contain a positive quantity")
-        if self.contents.unit == self.package:
-            raise InvalidValueError("a package cannot contain its own unit")
+def _unpacked(quantity: Quantity, contents: Mapping[str, Quantity]) -> Quantity:
+    inside = contents[quantity.unit.code]
+    return Quantity(quantity.amount * inside.amount, inside.unit)
 
-    def unpack(self, packages: Quantity) -> Quantity:
-        """3 PALLET -> 144 BOX."""
-        if packages.unit != self.package:
-            raise IncompatibleUnitsError(packages.unit.code, self.package.code)
-        return Quantity(packages.amount * self.contents.amount, self.contents.unit)
 
-    def pack(self, contents: Quantity) -> tuple[Quantity, Quantity]:
-        """100 BOX -> (2 PALLET, 4 BOX): full packages, and what is left over."""
-        if contents.unit != self.contents.unit:
-            raise IncompatibleUnitsError(contents.unit.code, self.contents.unit.code)
-        full, rest = divmod(contents.amount, self.contents.amount)
-        return Quantity(full, self.package), Quantity(rest, self.contents.unit)
+def _without(contents: Mapping[str, Quantity], package: UnitOfMeasure) -> dict[str, Quantity]:
+    """A pallet of boxes of pallets ends here instead of never."""
+    return {code: inside for code, inside in contents.items() if code != package.code}

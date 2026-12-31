@@ -11,6 +11,7 @@ from tracer.bootstrap.composition_root import Container
 from tracer.entrypoints.demo.company import SOURCE_SYSTEM, rows
 from tracer.modules.governance.domain.access import Principal, Role
 from tracer.modules.ingestion.application.email_intake import InboundEmail
+from tracer.modules.knowledge.application.master_data import EntityRow, RelationRow
 from tracer.modules.orchestration.adapters.langgraph_flow import LangGraphFlow
 from tracer.modules.orchestration.application.runner import RunStatus, WorkflowRunner
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
@@ -41,7 +42,9 @@ class World:
         )
 
     async def load_company(self) -> None:
-        entities, relations = rows(self.container.clock.now())
+        await self.load(*rows(self.container.clock.now()))
+
+    async def load(self, entities: list[EntityRow], relations: list[RelationRow]) -> None:
         report = await self.container.master_data.run(
             self.tenant,
             source_system=SOURCE_SYSTEM,

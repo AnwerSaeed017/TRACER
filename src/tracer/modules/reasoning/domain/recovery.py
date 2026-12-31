@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
-from typing import Final, Protocol
+from typing import Final, NamedTuple, Protocol
 
 from tracer.modules.reasoning.domain.deduction import DAY, OrderOutcome, Outcome, evaluate, net
 from tracer.modules.reasoning.domain.network import (
@@ -22,6 +22,7 @@ from tracer.modules.reasoning.domain.network import (
     Network,
     SourceKind,
     arrival,
+    making_order,
 )
 from tracer.shared.errors import InvalidValueError
 from tracer.shared.money import Money
@@ -62,6 +63,7 @@ class Option:
     strategy: Strategy
     flows: tuple[Flow, ...]
     expedited: frozenset[str]
+    cancelled: frozenset[str]  # shipments: bought elsewhere instead
     outcomes: tuple[tuple[Scenario, Outcome], ...]
     proven_optimal: bool = True  # False: the solver's best answer when its time ran out
 
@@ -70,8 +72,12 @@ class Option:
         return self.outcomes[0][1].spend
 
     @property
+    def saved(self) -> Money:
+        return self.outcomes[0][1].saved
+
+    @property
     def expected_total(self) -> Money:
-        total = self.spend
+        total = self.spend - self.saved
         for scenario, outcome in self.outcomes:
             total = total + outcome.penalty * (Decimal(scenario.percent) / 100)
         return total
@@ -94,6 +100,13 @@ class Option:
         return all(a <= b for a, b in zip(mine, theirs, strict=True)) and mine != theirs
 
 
+class Solution(NamedTuple):
+    flows: tuple[Flow, ...]
+    expedited: frozenset[str] = frozenset()
+    cancelled: frozenset[str] = frozenset()
+    proven_optimal: bool = True
+
+
 class RecoveryPlanner(Protocol):
     """Finds options. Not trusted: every option is recomputed by ``assess`` and ``check``."""
 
@@ -104,8 +117,8 @@ class RecoveryPlanner(Protocol):
         scenarios: Sequence[Scenario],
         limits: Limits,
         strategy: Strategy,
-    ) -> tuple[tuple[Flow, ...], frozenset[str], bool] | None:
-        """Flows, expedited shipments, proven optimal; None if the limits leave no plan."""
+    ) -> Solution | None:
+        """None if the limits leave no plan."""
         ...
 
 
@@ -121,6 +134,7 @@ def assess(
     strategy: Strategy,
     flows: Iterable[Flow],
     expedited: frozenset[str] = frozenset(),
+    cancelled: frozenset[str] = frozenset(),
     *,
     proven_optimal: bool = True,
 ) -> Option:
@@ -130,8 +144,9 @@ def assess(
         strategy=strategy,
         flows=flows,
         expedited=expedited,
+        cancelled=cancelled,
         outcomes=tuple(
-            (s, evaluate(network, disruption.later(s.extra_days), flows, expedited))
+            (s, evaluate(network, disruption.later(s.extra_days), flows, expedited, cancelled))
             for s in scenarios
         ),
         proven_optimal=proven_optimal,
@@ -150,9 +165,10 @@ def made_later(option: Option, baseline: Option) -> tuple[OrderOutcome, ...]:
 
 def decide_by(network: Network, disruption: Disruption, option: Option) -> datetime | None:
     """Until when the plan delivers what it promises: whatever starts with the decision (a
-    transfer, a purchase) must still arrive on the day it was counted with. None: nothing waits."""
-    promised = {o.order_id: o.due_at + o.late_days * DAY for o in option.likely.orders}
-    orders = {o.id: o for o in network.orders}
+    transfer, a purchase, making something) must still be there on the day it was counted with.
+    None: nothing waits."""
+    needed = {o.order_id: o.due_at + o.late_days * DAY for o in option.likely.orders}
+    consumers = network.consumers
     lots, sites = {lot.id: lot for lot in network.lots}, {s.id: s for s in network.sites}
     lead = {(o.supplier_id, o.product_id): o.lead_time_days for o in network.offers}
     times = [
@@ -160,15 +176,24 @@ def decide_by(network: Network, disruption: Disruption, option: Option) -> datet
         for s in network.shipments
         if s.id in option.expedited
     ]
+    for m in reversed(making_order(network.productions)):  # finished products first
+        ends = [needed[f.order_id] for f in option.flows
+                if f.source_id == m.id and f.order_id in needed]  # fmt: skip
+        if ends:
+            needed[m.id] = min(ends) - m.takes
+            if not m.planned:
+                times.append(needed[m.id])
     for flow in set(option.flows) - set(net(network, disruption)):
         days = 0
-        if flow.source is SourceKind.SHIPMENT:
+        if flow.source in (SourceKind.SHIPMENT, SourceKind.PRODUCTION):
             continue  # it arrives when it arrives
+        if flow.order_id not in needed:
+            continue  # components of something nobody waits for
         if flow.source is SourceKind.OFFER:
             days = lead[flow.source_id, flow.product_id]
-        elif orders[flow.order_id].site_id not in (None, lots[flow.source_id].site_id):
+        elif consumers[flow.order_id].site_id not in (None, lots[flow.source_id].site_id):
             days = sites[lots[flow.source_id].site_id].transfer_days
-        times.append(promised[flow.order_id] - timedelta(days=days))
+        times.append(needed[flow.order_id] - timedelta(days=days))
     return min(times, default=None)
 
 
@@ -209,10 +234,10 @@ def find_options(
         solved = planner.solve(network, disruption, scenarios, limits, strategy)
         if solved is None:
             continue
-        flows, expedited, proven = solved
         option = assess(
-            network, disruption, scenarios, strategy, flows, expedited, proven_optimal=proven
-        )
+            network, disruption, scenarios, strategy, solved.flows, solved.expedited,
+            solved.cancelled, proven_optimal=solved.proven_optimal,
+        )  # fmt: skip
         if not check(option, baseline, limits):
             found.append(option)
     unique: dict[tuple[Money, Money, Money], Option] = {}

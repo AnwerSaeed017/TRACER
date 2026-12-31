@@ -44,6 +44,7 @@ from tracer.modules.orchestration.application.actions import (
     holds_for,
     request_for,
 )
+from tracer.modules.orchestration.application.assembly import OWN_SYSTEM, Situation
 from tracer.modules.orchestration.application.narrative import (
     ExplanationWriter,
     explain,
@@ -54,16 +55,11 @@ from tracer.modules.orchestration.application.signals import (
     structural_signals,
     without_instructions,
 )
-from tracer.modules.orchestration.application.situation import (
-    OWN_SYSTEM,
-    Situation,
-    SituationBuilder,
-)
+from tracer.modules.orchestration.application.situation import SituationBuilder
 from tracer.modules.orchestration.application.views import (
     amount_text,
     diagnosis_view,
     finding_view,
-    flows_from,
     limits_from,
     limits_view,
     money,
@@ -72,6 +68,7 @@ from tracer.modules.orchestration.application.views import (
     outcome_view,
     plain,
     situation_view,
+    solution_from,
 )
 from tracer.modules.reasoning.domain.abduction import diagnose
 from tracer.modules.reasoning.domain.counterfactual import attribute
@@ -545,7 +542,7 @@ class CaseWorkflow:
             await self._s.holds.acquire(
                 case.tenant_id,
                 case.id,
-                holds_for(option),
+                holds_for(option, situation.network),
                 situation.capacity,
                 instead_of=situation.broken,
                 data_as_of=situation.data_as_of,
@@ -644,9 +641,12 @@ def _recheck(
     situation: Situation, stored: Mapping[str, Any], limits: Limits
 ) -> tuple[Option, tuple[str, ...]]:
     """A stored option, derived again from today's data, with every reason not to use it now."""
-    strategy, flows, expedited = flows_from(stored)
+    strategy, plan = solution_from(stored)
     scenarios = _scenarios(situation)
-    option = assess(situation.network, situation.disruption, scenarios, strategy, flows, expedited)
+    option = assess(
+        situation.network, situation.disruption, scenarios, strategy,
+        plan.flows, plan.expedited, plan.cancelled,
+    )  # fmt: skip
     baseline = do_nothing(situation.network, situation.disruption, scenarios)
     problems = [plain(p) for p in check(option, baseline, limits)]
     if baseline.dominates(option):
@@ -664,6 +664,7 @@ def _rationale(option: Option, baseline: Option) -> str:
         f"Expected total cost {amount_text(option.expected_total)} instead of {expected}; "
         f"in the worst scenario {amount_text(option.worst_total)} instead of {worst}. "
         f"Spend now: {amount_text(option.spend)}."
+        + (f" Not to be paid any more: {amount_text(option.saved)}." if option.saved.amount else "")
         + _sacrifice([o.label for o in made_later(option, baseline)])
     )
 

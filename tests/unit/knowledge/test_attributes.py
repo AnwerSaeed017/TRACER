@@ -33,7 +33,7 @@ class TestDefinitions:
             (T.ENUM, {"values": ("a", "a")}, "unique"),
             (T.ENUM, {"values": ("Ambient",)}, "lower_snake_case"),
             (T.STRING, {"values": ("a",)}, "enum attributes only"),
-            (T.QUANTITY, {}, "needs a dimension"),
+            (T.QUANTITY, {"dimension": "width"}, "one of count"),
             (T.MONEY, {"dimension": Dimension.MASS}, "quantity attributes only"),
         ],
     )

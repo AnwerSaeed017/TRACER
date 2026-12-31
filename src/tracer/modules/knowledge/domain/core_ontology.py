@@ -17,12 +17,22 @@ Shape of the supply chain it describes:
     FACILITY (abstract: WAREHOUSE | FACTORY) --PART_OF--> FACILITY   (business hierarchy)
     DISRUPTION --AFFECTS--> SUPPLIER | SHIPMENT | PRODUCT | PORT | CARRIER | FACILITY
 
+What is made here:
+
+    PRODUCTION_ORDER --REQUIRES--> PRODUCT (component)     planned already, like an order
+          |--PRODUCES--> PRODUCT (what comes out)          and like a shipment
+          '--MADE_AT---> WAREHOUSE <--MADE_AT-- PRODUCT    what could be made there, how fast,
+    PRODUCT --MADE_FROM--> PRODUCT (component)             and out of what (the recipe)
+
 ``ALLOCATION`` is a reified n-ary fact (order + lot + quantity) instead of a hyperedge.
 ``FACILITY`` is abstract: only its subtypes have instances.
 
 Version 2 (compatible: additions only) adds ``DISRUPTION`` / ``AFFECTS``, ``FULFILLED_FROM`` and
 the optional attributes planning needs: what lateness costs, what an expedite or a transfer
 costs and saves, and what a supplier can still deliver.
+
+Version 3 (additions only) adds production, what a box or a pallet of a product contains, the
+packs a supplier sells in, what cancelling a purchase costs, and quantities in any unit.
 """
 
 from decimal import Decimal
@@ -36,14 +46,13 @@ from tracer.modules.knowledge.domain.ontology import (
     PackageScope,
     RelationTypeDefinition,
 )
-from tracer.shared.quantity import Dimension
 
 
 def _a(name: str, kind: AttributeType, **options: Any) -> AttributeDefinition:
     return AttributeDefinition(name=name, type=kind, **options)
 
 
-_COUNTRY = _a("country", AttributeType.STRING, max_length=2, description="ISO 3166-1 alpha-2")
+_AMOUNTRY = _a("country", AttributeType.STRING, max_length=2, description="ISO 3166-1 alpha-2")
 _ZERO = Decimal(0)
 
 _TYPES: Final = (
@@ -52,7 +61,7 @@ _TYPES: Final = (
         "Supplier",
         "An organisation the tenant buys from.",
         attributes=(
-            _COUNTRY,
+            _AMOUNTRY,
             _a("risk_score", AttributeType.DECIMAL, minimum=_ZERO, maximum=Decimal(1)),
         ),
     ),
@@ -60,18 +69,23 @@ _TYPES: Final = (
         "PRODUCT",
         "Product",
         "Something bought, stored or sold (a SKU).",
-        attributes=(_a("unit_of_measure", AttributeType.STRING, max_length=16),),
+        attributes=(
+            _a("unit_of_measure", AttributeType.STRING, max_length=16),
+            # How much is in a package is a fact about the product, not about packages.
+            _a("box_contains", AttributeType.QUANTITY, minimum=_ZERO, exclusive_minimum=True),
+            _a("pallet_contains", AttributeType.QUANTITY, minimum=_ZERO, exclusive_minimum=True),
+        ),
     ),
     EntityTypeDefinition("CARRIER", "Carrier", "A company that transports goods."),
     EntityTypeDefinition(
-        "CUSTOMER", "Customer", "An organisation the tenant sells to.", attributes=(_COUNTRY,)
+        "CUSTOMER", "Customer", "An organisation the tenant sells to.", attributes=(_AMOUNTRY,)
     ),
     EntityTypeDefinition(
         "FACILITY",
         "Facility",
         "A physical site. Abstract: use a subtype.",
         abstract=True,
-        attributes=(_COUNTRY, _a("city", AttributeType.STRING, max_length=100)),
+        attributes=(_AMOUNTRY, _a("city", AttributeType.STRING, max_length=100)),
     ),
     EntityTypeDefinition(
         "WAREHOUSE",
@@ -91,7 +105,7 @@ _TYPES: Final = (
     EntityTypeDefinition(
         "FACTORY", "Factory", "A site where goods are produced.", parent="FACILITY"
     ),
-    EntityTypeDefinition("PORT", "Port", "A sea, air or inland port.", attributes=(_COUNTRY,)),
+    EntityTypeDefinition("PORT", "Port", "A sea, air or inland port.", attributes=(_AMOUNTRY,)),
     EntityTypeDefinition(
         "SHIPMENT",
         "Shipment",
@@ -106,6 +120,18 @@ _TYPES: Final = (
             _a("planned_arrival", AttributeType.DATETIME, description="before any disruption"),
             _a("expedite_cost", AttributeType.MONEY, minimum=_ZERO),
             _a("expedite_days_saved", AttributeType.INTEGER, minimum=_ZERO),
+            _a(
+                "purchase_value",
+                AttributeType.MONEY,
+                minimum=_ZERO,
+                description="what its goods cost, not to be paid if it is cancelled",
+            ),
+            _a(
+                "cancellation_fee",
+                AttributeType.MONEY,
+                minimum=_ZERO,
+                description="only while the purchase can still be cancelled",
+            ),
         ),
     ),
     EntityTypeDefinition(
@@ -117,6 +143,16 @@ _TYPES: Final = (
             _a("promised_date", AttributeType.DATETIME),
             _a("late_penalty_per_day", AttributeType.MONEY, minimum=_ZERO),
             _a("delivered_at", AttributeType.DATETIME),  # what a plan's promise is compared with
+        ),
+    ),
+    EntityTypeDefinition(
+        "PRODUCTION_ORDER",
+        "Production order",
+        "A quantity of a product that is going to be made here.",
+        attributes=(
+            _a("status", AttributeType.ENUM, values=("planned", "started", "done", "cancelled")),
+            _a("planned_start", AttributeType.DATETIME),
+            _a("planned_finish", AttributeType.DATETIME),
         ),
     ),
     EntityTypeDefinition(
@@ -136,19 +172,18 @@ _TYPES: Final = (
     ),
 )
 
-# A quantity carried, required, held or allocated is strictly positive (> 0 EACH).
-_COUNT = _a(
+# A quantity carried, required, held or allocated is strictly positive.
+_AMOUNT = _a(
     "quantity",
     AttributeType.QUANTITY,
     required=True,
-    dimension=Dimension.COUNT,
     minimum=_ZERO,
     exclusive_minimum=True,
 )
 
 
-def _optional_count(name: str) -> AttributeDefinition:
-    return _a(name, AttributeType.QUANTITY, dimension=Dimension.COUNT, minimum=_ZERO)
+def _optional_amount(name: str, **options: Any) -> AttributeDefinition:
+    return _a(name, AttributeType.QUANTITY, minimum=_ZERO, **options)
 
 
 _RELATIONS: Final = (
@@ -160,13 +195,18 @@ _RELATIONS: Final = (
         attributes=(
             _a("lead_time_days", AttributeType.INTEGER, minimum=_ZERO),
             _a("unit_price", AttributeType.MONEY),
-            _optional_count("available_quantity"),
-            _optional_count("minimum_order"),
+            _optional_amount("available_quantity"),
+            _optional_amount("minimum_order"),
+            _optional_amount(
+                "sold_in",
+                exclusive_minimum=True,
+                description="only in multiples of this; unit_price is for one",
+            ),
         ),
     ),
     RelationTypeDefinition("SENT_BY", "sent by", frozenset({"SHIPMENT"}), frozenset({"SUPPLIER"})),
     RelationTypeDefinition(
-        "CARRIES", "carries", frozenset({"SHIPMENT"}), frozenset({"PRODUCT"}), attributes=(_COUNT,)
+        "CARRIES", "carries", frozenset({"SHIPMENT"}), frozenset({"PRODUCT"}), attributes=(_AMOUNT,)
     ),
     RelationTypeDefinition(
         "TRANSPORTED_BY", "transported by", frozenset({"SHIPMENT"}), frozenset({"CARRIER"})
@@ -183,16 +223,16 @@ _RELATIONS: Final = (
     RelationTypeDefinition(
         "REQUIRES",
         "requires",
-        frozenset({"CUSTOMER_ORDER"}),
+        frozenset({"CUSTOMER_ORDER", "PRODUCTION_ORDER"}),
         frozenset({"PRODUCT"}),
-        attributes=(_COUNT, _a("need_by", AttributeType.DATETIME)),
+        attributes=(_AMOUNT, _a("need_by", AttributeType.DATETIME)),
     ),
     RelationTypeDefinition(
         "LOT_OF",
         "lot of",
         frozenset({"INVENTORY_LOT"}),
         frozenset({"PRODUCT"}),
-        attributes=(_COUNT, _optional_count("safety_stock")),
+        attributes=(_AMOUNT, _optional_amount("safety_stock")),
     ),
     RelationTypeDefinition(
         "STORED_AT", "stored at", frozenset({"INVENTORY_LOT"}), frozenset({"WAREHOUSE"})
@@ -202,10 +242,13 @@ _RELATIONS: Final = (
         "allocates",
         frozenset({"ALLOCATION"}),
         frozenset({"INVENTORY_LOT"}),
-        attributes=(_COUNT,),
+        attributes=(_AMOUNT,),
     ),
     RelationTypeDefinition(
-        "FOR_ORDER", "for order", frozenset({"ALLOCATION"}), frozenset({"CUSTOMER_ORDER"})
+        "FOR_ORDER",
+        "for order",
+        frozenset({"ALLOCATION"}),
+        frozenset({"CUSTOMER_ORDER", "PRODUCTION_ORDER"}),
     ),
     RelationTypeDefinition(
         "PART_OF",
@@ -220,6 +263,33 @@ _RELATIONS: Final = (
         frozenset({"CUSTOMER_ORDER"}),
         frozenset({"WAREHOUSE"}),
         description="The site that ships the order; stock elsewhere needs a transfer first.",
+    ),
+    RelationTypeDefinition(
+        "PRODUCES",
+        "produces",
+        frozenset({"PRODUCTION_ORDER"}),
+        frozenset({"PRODUCT"}),
+        attributes=(_AMOUNT,),
+    ),
+    RelationTypeDefinition(
+        "MADE_FROM",
+        "made from",
+        frozenset({"PRODUCT"}),
+        frozenset({"PRODUCT"}),
+        attributes=(_AMOUNT, _optional_amount("makes", exclusive_minimum=True)),
+        description="The recipe: this quantity of the component makes ``makes`` (or one).",
+    ),
+    RelationTypeDefinition(
+        "MADE_AT",
+        "made at",
+        frozenset({"PRODUCT", "PRODUCTION_ORDER"}),
+        frozenset({"WAREHOUSE"}),
+        attributes=(
+            _a("days", AttributeType.INTEGER, minimum=_ZERO),
+            _a("cost_per_unit", AttributeType.MONEY, minimum=_ZERO),
+            _optional_amount("available_quantity", description="that can be made besides the plan"),
+        ),
+        description="Takes its components from the stock there and puts the product there.",
     ),
     RelationTypeDefinition(
         "AFFECTS",

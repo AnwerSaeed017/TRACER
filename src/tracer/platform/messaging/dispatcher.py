@@ -133,8 +133,11 @@ class OutboxDispatcher:
     async def dispatch_once(self) -> int:
         """Claim, deliver and settle one batch. Returns how many events were claimed."""
         claimed = await self.claim_batch()
+        wanted = {name for handler in self._handlers for name in handler.event_types}
+        await self._settle_unheard([c for c in claimed if c.envelope.event_type not in wanted])
         for event in claimed:
-            await self.deliver(event)
+            if event.envelope.event_type in wanted:
+                await self.deliver(event)
         return len(claimed)
 
     # ---------------------------------------------------------------- claim
@@ -196,6 +199,30 @@ class OutboxDispatcher:
             published_at=self._clock.now(),
             last_error=None,
         )
+
+    async def _settle_unheard(self, claimed: Sequence[ClaimedEvent]) -> None:
+        """Nobody here listens to these. In one statement: an import leaves thousands of them, and
+        the report of a disruption waits behind."""
+        if not claimed:
+            return
+        row = OutboxEventRecord
+        async with self._session_factory() as session, session.begin():
+            await session.execute(
+                update(row)
+                .where(
+                    row.event_id.in_([c.envelope.event_id for c in claimed]),
+                    row.claim_token.in_([c.claim_token for c in claimed]),
+                    row.status == OutboxStatus.PROCESSING.value,
+                )
+                .values(
+                    status=OutboxStatus.PUBLISHED.value,
+                    claimed_by=None,
+                    claim_token=None,
+                    lease_expires_at=None,
+                    published_at=self._clock.now(),
+                    last_error=None,
+                )
+            )
 
     async def _settle_failure(self, claimed: ClaimedEvent, error: Exception) -> Outcome:
         description = f"{type(error).__name__}: {error}"[:MAX_ERROR_LENGTH]

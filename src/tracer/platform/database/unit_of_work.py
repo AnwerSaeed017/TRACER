@@ -27,7 +27,7 @@ class SqlAlchemyUnitOfWork:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._session_factory = session_factory
         self._session: AsyncSession | None = None
-        self._tracked: list[AggregateRoot] = []
+        self._tracked: dict[int, AggregateRoot] = {}  # by identity
 
     @property
     def session(self) -> AsyncSession:
@@ -37,9 +37,9 @@ class SqlAlchemyUnitOfWork:
 
     def track(self, aggregate: AggregateRoot) -> None:
         """Mark ``aggregate``'s pending events committed when (and only if) this commits."""
-        if any(tracked is aggregate for tracked in self._tracked):
+        if id(aggregate) in self._tracked:
             raise RuntimeError("an aggregate can be saved once per unit of work")
-        self._tracked.append(aggregate)
+        self._tracked[id(aggregate)] = aggregate
 
     async def __aenter__(self) -> Self:
         if self._session is not None:
@@ -63,6 +63,6 @@ class SqlAlchemyUnitOfWork:
 
     async def commit(self) -> None:
         await self.session.commit()
-        for aggregate in self._tracked:
+        for aggregate in self._tracked.values():
             aggregate.mark_events_committed()
         self._tracked.clear()

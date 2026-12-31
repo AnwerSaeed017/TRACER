@@ -14,7 +14,7 @@ A model (INFERRED) can therefore never overwrite what a source reported or a per
 of them, every hour) share a few statements; anything that changes a belief takes the way above.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -24,7 +24,11 @@ from itertools import batched
 from typing import Final
 
 from tracer.modules.knowledge.application.canonical import canonical_ids
-from tracer.modules.knowledge.application.graph_ports import GraphUnitOfWork, TenantOntologies
+from tracer.modules.knowledge.application.graph_ports import (
+    BATCH_SIZE,
+    GraphUnitOfWork,
+    TenantOntologies,
+)
 from tracer.modules.knowledge.domain.assertions import (
     Assertion,
     AssertionId,
@@ -47,7 +51,6 @@ from tracer.shared.errors import (
 from tracer.shared.identifiers import TenantId
 
 MAX_HISTORY: Final = 100
-BATCH_SIZE: Final = 500  # facts per transaction of an import
 
 
 class Outcome(StrEnum):
@@ -139,9 +142,10 @@ class AssertionLedger:
                 {n for n, root in members.items() if root == target},
             )
             overlapping = [a for a in current if a.overlaps(new.valid_from, new.valid_to)]
-            result = await self._record(uow, new, overlapping, statement.evidence)
+            change = _decide(new, overlapping, statement.evidence)
+            await self._store(uow, [change])
             await uow.commit()
-        return result
+        return change.result
 
     async def assert_facts(
         self, tenant_id: TenantId, statements: Sequence[Statement]
@@ -151,7 +155,7 @@ class AssertionLedger:
         for numbers in batched(range(len(statements)), BATCH_SIZE):
             # If somebody else is writing the same facts: one by one, below.
             with suppress(ConcurrencyConflictError):
-                results |= await self._assert_ordinary(
+                results |= await self._assert_together(
                     tenant_id, {n: statements[n] for n in numbers}
                 )
         for number, statement in enumerate(statements):
@@ -162,15 +166,15 @@ class AssertionLedger:
                     results[number] = error
         return [results[n] for n in range(len(statements))]
 
-    async def _assert_ordinary(
+    async def _assert_together(
         self, tenant_id: TenantId, statements: Mapping[int, Statement]
     ) -> dict[int, StatementResult | DomainError]:
-        """Stores what is new and confirms what is believed. Leaves out everything else."""
+        """In one transaction and a fixed number of queries. Leaves out what says something more
+        about a fact that was just changed: that is applied in its order, afterwards."""
         ontology = await self._ontologies.resolve_for_tenant(tenant_id)
         results: dict[int, StatementResult | DomainError] = {}
-        added: list[tuple[Assertion, Sequence[Evidence]]] = []
-        confirmed: list[tuple[Assertion, Sequence[Evidence]]] = []
-        left_out: set[tuple[str, GraphNodeId, GraphNodeId]] = set()
+        changes: list[_Change] = []
+        changed: set[tuple[str, GraphNodeId, GraphNodeId]] = set()
         async with self._unit_of_work() as uow:
             ends = {i for s in statements.values() for i in (s.source_id, s.target_id)}
             canonical = await canonical_ids(uow.nodes, tenant_id, ends)
@@ -182,14 +186,14 @@ class AssertionLedger:
                 {s.relation_key for s in statements.values()},
                 members.keys(),
                 members.keys(),
-                lock=False,  # nothing is closed here
             ):
                 fact = (old.relation_key, members[old.source_id], members[old.target_id])
                 believed.setdefault(fact, []).append(old)
             for number, statement in statements.items():
                 source, target = canonical[statement.source_id], canonical[statement.target_id]
                 fact = (statement.relation_key, source, target)
-                known = believed.setdefault(fact, [])
+                if fact in changed:
+                    continue
                 problems = ontology.relation_creation_problems(
                     statement.relation_key
                 ) or ontology.validate_relation(
@@ -202,27 +206,61 @@ class AssertionLedger:
                     results[number] = OntologyError(problems)
                     continue
                 new = self._assertion(tenant_id, statement, source, target, ontology)
-                if fact in left_out:
-                    continue  # what this file says about one fact is applied in its order
-                if not known:
-                    added.append((new, statement.evidence))
-                    results[number] = StatementResult(Outcome.RECORDED, new)
-                    known.append(new)  # the same fact again in this file is not new any more
-                elif (
-                    len(known) == 1
-                    and known[0].already_states(new)
-                    and not new.stronger_than(known[0])
-                ):
-                    confirmed.append((known[0], statement.evidence))
-                    results[number] = StatementResult(Outcome.CORROBORATED, known[0])
-                else:
-                    left_out.add(fact)
-            now = self._clock.now()
-            if added:
-                await uow.assertions.replace([], added, at=now)
-            await uow.assertions.add_evidence(confirmed, at=now)
+                overlapping = [
+                    a for a in believed.get(fact, ()) if a.overlaps(new.valid_from, new.valid_to)
+                ]
+                change = _decide(new, overlapping, statement.evidence)
+                if change.add:
+                    changed.add(fact)
+                changes.append(change)
+                results[number] = change.result
+            await self._store(uow, changes)
             await uow.commit()
         return results
+
+    async def stated_by(
+        self, tenant_id: TenantId, source_system: str, source_type: str, relations: Collection[str]
+    ) -> list[tuple[AssertionId, str, str, str]]:
+        """What is believed between things this system knows, starting at this type of thing, as
+        (assertion, relation, key it starts at, key it leads to)."""
+        async with self._unit_of_work() as uow:
+            return await uow.assertions.stated_by(tenant_id, source_system, source_type, relations)
+
+    async def retract(
+        self,
+        tenant_id: TenantId,
+        assertions: Collection[AssertionId],
+        *,
+        reason: str,
+        evidence: Sequence[Evidence],
+    ) -> int:
+        """These are no longer true. Returns how many still were believed."""
+        retracted = 0
+        for some in batched(assertions, BATCH_SIZE):
+            async with self._unit_of_work() as uow:
+                known = await uow.assertions.get_many(tenant_id, some)
+                changes = [
+                    _Change(
+                        StatementResult(Outcome.REVISED, new),
+                        close=(old,),
+                        add=((new, evidence),),
+                    )
+                    for old in known
+                    if old.current and old.status is not AssertionStatus.RETRACTED
+                    for new in [
+                        restated(
+                            old,
+                            AssertionStatus.RETRACTED,
+                            reason=reason,
+                            at=max(self._clock.now(), old.recorded_from),
+                            evidence=bool(evidence),
+                        )
+                    ]
+                ]
+                await self._store(uow, changes)
+                await uow.commit()
+                retracted += len(changes)
+        return retracted
 
     def _assertion(
         self,
@@ -247,40 +285,13 @@ class AssertionLedger:
             validated_under=ontology.snapshot_id,
         )
 
-    async def _record(
-        self,
-        uow: GraphUnitOfWork,
-        new: Assertion,
-        overlapping: list[Assertion],
-        evidence: Sequence[Evidence],
-    ) -> StatementResult:
-        # Belief never ends before it began, whatever two machines' clocks say.
-        now = max([new.recorded_from, *(a.recorded_from for a in overlapping)])
-        new = replace(new, recorded_from=now)
-        for old in overlapping:
-            if old.already_states(new) and not new.stronger_than(old):
-                await uow.assertions.add_evidence([(old, evidence)], at=now)
-                return StatementResult(Outcome.CORROBORATED, old)
-        stronger = next((a for a in overlapping if a.stronger_than(new)), None)
-        if stronger is not None:
-            against = [Evidence(e.source_id, Stance.CONTRADICTS, e.excerpt) for e in evidence]
-            if stronger.status is AssertionStatus.DISPUTED:
-                await uow.assertions.add_evidence([(stronger, against)], at=now)
-                return StatementResult(Outcome.DISPUTED, stronger)
-            disputed = restated(
-                stronger,
-                AssertionStatus.DISPUTED,
-                reason=f"a source stated something else ({new.status})",
-                at=now,
-                evidence=True,
-            )
-            await uow.assertions.replace([stronger], [(disputed, against)], at=now)
-            return StatementResult(Outcome.DISPUTED, disputed)
-        change = splice(new, overlapping)
-        added = [*((kept, ()) for kept in change.keep), (change.new, evidence)]
-        await uow.assertions.replace(change.close, added, at=now)
-        outcome = Outcome.REVISED if change.close else Outcome.RECORDED
-        return StatementResult(outcome, change.new)
+    async def _store(self, uow: GraphUnitOfWork, changes: Sequence["_Change"]) -> None:
+        close = [a for c in changes for a in c.close]
+        now = max((a.recorded_from for c in changes for a, _ in c.add), default=self._clock.now())
+        add = [(replace(a, recorded_from=now), e) for c in changes for a, e in c.add]
+        if add:
+            await uow.assertions.replace(close, add, at=now)
+        await uow.assertions.add_evidence([e for c in changes for e in c.confirm], at=now)
 
     async def restate(
         self,
@@ -315,3 +326,47 @@ class AssertionLedger:
         if assertion is None:
             raise NotFoundError(f"assertion {assertion_id} does not exist")
         return assertion
+
+
+@dataclass(frozen=True, slots=True)
+class _Change:
+    """What one statement does to the ledger."""
+
+    result: StatementResult
+    close: Sequence[Assertion] = ()
+    add: Sequence[tuple[Assertion, Sequence[Evidence]]] = ()
+    confirm: Sequence[tuple[Assertion, Sequence[Evidence]]] = ()
+
+
+def _decide(
+    new: Assertion, overlapping: Sequence[Assertion], evidence: Sequence[Evidence]
+) -> _Change:
+    # Belief never ends before it began, whatever two machines' clocks say.
+    began = max([new.recorded_from, *(a.recorded_from for a in overlapping)])
+    new = replace(new, recorded_from=began)
+    for old in overlapping:
+        if old.already_states(new) and not new.stronger_than(old):
+            return _Change(StatementResult(Outcome.CORROBORATED, old), confirm=[(old, evidence)])
+    stronger = next((a for a in overlapping if a.stronger_than(new)), None)
+    if stronger is not None:
+        against = [Evidence(e.source_id, Stance.CONTRADICTS, e.excerpt) for e in evidence]
+        if stronger.status is AssertionStatus.DISPUTED:
+            return _Change(
+                StatementResult(Outcome.DISPUTED, stronger), confirm=[(stronger, against)]
+            )
+        disputed = restated(
+            stronger,
+            AssertionStatus.DISPUTED,
+            reason=f"a source stated something else ({new.status})",
+            at=new.recorded_from,
+            evidence=True,
+        )
+        return _Change(
+            StatementResult(Outcome.DISPUTED, disputed), [stronger], [(disputed, against)]
+        )
+    change = splice(new, overlapping)
+    return _Change(
+        StatementResult(Outcome.REVISED if change.close else Outcome.RECORDED, change.new),
+        change.close,
+        [*((kept, ()) for kept in change.keep), (change.new, evidence)],
+    )

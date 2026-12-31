@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any, Final
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, func, literal, or_, select, text, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracer.modules.knowledge.adapters.persistence.graph_models import (
     GraphEdgeEvidenceRecord,
     GraphEdgeRecord,
+    GraphNodeIdentifierRecord,
 )
 from tracer.modules.knowledge.application.graph_ports import EdgeFilter
 from tracer.modules.knowledge.domain.assertions import (
@@ -55,10 +56,8 @@ class SqlAlchemyAssertionRepository:
         relation_keys: Collection[str],
         sources: Collection[GraphNodeId],
         targets: Collection[GraphNodeId],
-        *,
-        lock: bool = True,
     ) -> list[Assertion]:
-        statement = (
+        rows = await self._session.scalars(
             select(_EDGE)
             .where(
                 _EDGE.tenant_id == tenant_id.value,
@@ -69,9 +68,51 @@ class SqlAlchemyAssertionRepository:
                 _EDGE.status != AssertionStatus.RETRACTED.value,
             )
             .order_by(_EDGE.id)
+            .with_for_update()
         )
-        rows = await self._session.scalars(statement.with_for_update() if lock else statement)
         return [_to_domain(r) for r in rows]
+
+    async def get_many(
+        self, tenant_id: TenantId, assertion_ids: Collection[AssertionId]
+    ) -> list[Assertion]:
+        rows = await self._session.scalars(
+            select(_EDGE)
+            .where(
+                _EDGE.tenant_id == tenant_id.value,
+                _EDGE.id.in_([i.value for i in assertion_ids]),
+            )
+            .order_by(_EDGE.id)
+            .with_for_update()
+        )
+        return [_to_domain(r) for r in rows]
+
+    async def stated_by(
+        self, tenant_id: TenantId, source_system: str, source_type: str, relations: Collection[str]
+    ) -> list[tuple[AssertionId, str, str, str]]:
+        key = GraphNodeIdentifierRecord
+        starts: dict[UUID, str] = {}
+        ends: dict[UUID, str] = {}
+        for node, type_key, name in await self._session.execute(
+            select(key.node_id, key.type_key, key.external_key).where(
+                key.tenant_id == tenant_id.value, key.source_system == source_system
+            )
+        ):
+            ends[node] = name
+            if type_key == source_type:
+                starts[node] = name
+        rows = await self._session.execute(
+            select(_EDGE.id, _EDGE.relation_key, _EDGE.source_node_id, _EDGE.target_node_id).where(
+                _EDGE.tenant_id == tenant_id.value,
+                _EDGE.relation_key.in_(relations),
+                _EDGE.recorded_to.is_(None),
+                _EDGE.status != AssertionStatus.RETRACTED.value,
+            )
+        )
+        return [
+            (AssertionId(edge), relation, starts[a], ends[b])
+            for edge, relation, a, b in rows
+            if a in starts and b in ends
+        ]
 
     async def replace(
         self,
@@ -91,27 +132,22 @@ class SqlAlchemyAssertionRepository:
                 .execution_options(synchronize_session=False)
             )
         try:
-            await self._session.execute(insert(_EDGE).values([_columns(a) for a, _ in add]))
+            await self._session.execute(insert(_EDGE), [_columns(a) for a, _ in add])
         except IntegrityError as error:
             if "ex_graph_edges_one_current_belief" in str(error.orig):
                 raise ConcurrencyConflictError("assertion", str(add[0][0].id), 0) from None
             raise
-        source = GraphEdgeEvidenceRecord
-        for assertion, _ in add:
-            if assertion.supersedes is not None:
-                await self._session.execute(
-                    insert(source).from_select(
-                        ["edge_id", "source_id", "stance", "tenant_id", "excerpt", "recorded_at"],
-                        select(
-                            literal(assertion.id.value),
-                            source.source_id,
-                            source.stance,
-                            source.tenant_id,
-                            source.excerpt,
-                            source.recorded_at,
-                        ).where(source.edge_id == assertion.supersedes.value),
-                    )
-                )
+        # Read and written in two steps: joined, a fresh database without statistics has been seen
+        # to read the whole table once per row.
+        earlier = await self._evidence_rows([a.supersedes for a, _ in add if a.supersedes])
+        inherited = [
+            {**row, "edge_id": a.id.value}
+            for a, _ in add
+            if a.supersedes
+            for row in earlier.get(a.supersedes, ())
+        ]
+        if inherited:
+            await self._session.execute(insert(GraphEdgeEvidenceRecord), inherited)
         await self.add_evidence(add, at=at)
 
     async def add_evidence(
@@ -120,23 +156,35 @@ class SqlAlchemyAssertionRepository:
         if not any(sources for _, sources in evidence):
             return
         await self._session.execute(
-            insert(GraphEdgeEvidenceRecord)
-            .values(
-                [
-                    {
-                        "edge_id": assertion.id.value,
-                        "source_id": e.source_id.value,
-                        "stance": e.stance.value,
-                        "tenant_id": assertion.tenant_id.value,
-                        "excerpt": e.excerpt,
-                        "recorded_at": at,
-                    }
-                    for assertion, sources in evidence
-                    for e in sources
-                ]
-            )
-            .on_conflict_do_nothing()  # the same source saying it again adds nothing
+            # The same source saying it again adds nothing.
+            insert(GraphEdgeEvidenceRecord).on_conflict_do_nothing(),
+            [
+                {
+                    "edge_id": assertion.id.value,
+                    "source_id": e.source_id.value,
+                    "stance": e.stance.value,
+                    "tenant_id": assertion.tenant_id.value,
+                    "excerpt": e.excerpt,
+                    "recorded_at": at,
+                }
+                for assertion, sources in evidence
+                for e in sources
+            ],
         )
+
+    async def _evidence_rows(
+        self, assertion_ids: Collection[AssertionId]
+    ) -> dict[AssertionId, list[dict[str, Any]]]:
+        found: dict[AssertionId, list[dict[str, Any]]] = {}
+        if assertion_ids:
+            row = GraphEdgeEvidenceRecord
+            for r in await self._session.scalars(
+                select(row).where(row.edge_id.in_([i.value for i in assertion_ids]))
+            ):
+                found.setdefault(AssertionId(r.edge_id), []).append(
+                    {c.key: getattr(r, c.key) for c in row.__table__.columns}
+                )
+        return found
 
     async def evidence_for(
         self, tenant_id: TenantId, assertion_ids: Collection[AssertionId]

@@ -11,7 +11,9 @@ from tracer.bootstrap.composition_root import Container
 from tracer.entrypoints.demo.company import SOURCE_SYSTEM, rows
 from tracer.modules.governance.domain.access import Principal, Role
 from tracer.modules.ingestion.application.email_intake import InboundEmail
+from tracer.modules.knowledge.application.graph_explorer import Subgraph, Walk
 from tracer.modules.knowledge.application.master_data import EntityRow, RelationRow
+from tracer.modules.knowledge.domain.nodes import GraphNode
 from tracer.modules.orchestration.adapters.langgraph_flow import LangGraphFlow
 from tracer.modules.orchestration.application.runner import RunStatus, WorkflowRunner
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
@@ -76,6 +78,11 @@ class World:
             await self.runner.run_once()
         ):
             pass
+
+    async def neighbourhood(self, node: GraphNode) -> Subgraph:
+        return await self.container.graph_explorer.walk(
+            self.tenant, Walk(seeds=frozenset({node.id}), max_depth=1)
+        )
 
     async def analysis(self, case: DisruptionCase) -> dict[str, Any]:
         return await self.container.analyses.read(self.tenant, case.id)

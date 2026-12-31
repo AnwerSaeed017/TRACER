@@ -172,7 +172,7 @@ _TYPES: Final = (
     ),
 )
 
-# A quantity carried, required, held or allocated is strictly positive.
+# A quantity carried, required or allocated is strictly positive.
 _AMOUNT = _a(
     "quantity",
     AttributeType.QUANTITY,
@@ -232,7 +232,11 @@ _RELATIONS: Final = (
         "lot of",
         frozenset({"INVENTORY_LOT"}),
         frozenset({"PRODUCT"}),
-        attributes=(_AMOUNT, _optional_amount("safety_stock")),
+        # Zero is a fact worth knowing: refused, yesterday's stock would stay.
+        attributes=(
+            _optional_amount("quantity", required=True),
+            _optional_amount("safety_stock"),
+        ),
     ),
     RelationTypeDefinition(
         "STORED_AT", "stored at", frozenset({"INVENTORY_LOT"}), frozenset({"WAREHOUSE"})

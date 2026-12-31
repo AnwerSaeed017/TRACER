@@ -25,12 +25,17 @@ So "merge S" holds S's lock while it measures S's tree (after taking the lock, s
 committed change) and no concurrent operation can deepen that tree until it commits.
 """
 
-from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from itertools import batched
 from typing import Final
 
 from tracer.modules.knowledge.application.canonical import canonical_ids
-from tracer.modules.knowledge.application.graph_ports import GraphUnitOfWork, TenantOntologies
+from tracer.modules.knowledge.application.graph_ports import (
+    BATCH_SIZE,
+    GraphUnitOfWork,
+    TenantOntologies,
+)
 from tracer.modules.knowledge.domain.identity import (
     Alias,
     ExternalIdentifier,
@@ -44,6 +49,7 @@ from tracer.shared.clock import Clock
 from tracer.shared.errors import (
     BusinessRuleError,
     ConcurrencyConflictError,
+    DomainError,
     InvalidValueError,
     NotFoundError,
 )
@@ -65,6 +71,25 @@ class RegisterResult:
         """Whether the given display name, properties and aliases were stored. Only on creation:
         an existing node keeps its description (use change_properties / add_alias)."""
         return self.created
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Description:
+    """A thing as one source system describes it."""
+
+    type_key: str
+    identifier: ExternalIdentifier
+    name: str
+    properties: Mapping[str, object] = field(default_factory=dict)
+    aliases: Sequence[str] = ()
+    only_if_new: bool = False  # merely mentioned: what is known about it stays
+
+
+@dataclass(frozen=True, slots=True)
+class Described:
+    node: GraphNode
+    created: bool = False
+    changed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +161,83 @@ class EntityRegistry:
                 tenant_id, type_key, display_name, properties, wanted_identifiers,
                 wanted_aliases, ontology,
             )  # fmt: skip
+
+    async def describe_many(
+        self, tenant_id: TenantId, descriptions: Sequence[Description]
+    ) -> list[Described | DomainError]:
+        """Get or create each by its identifier and give it this description. One answer each, in
+        order: a refused one does not stop the others. A fixed number of queries per batch."""
+        ontology = await self._ontologies.resolve_for_tenant(tenant_id)
+        results: list[Described | DomainError] = []
+        for some in batched(descriptions, BATCH_SIZE):
+            try:
+                results += await self._describe_together(tenant_id, some, ontology)
+            except (IdentifierTakenError, ConcurrencyConflictError):
+                # Somebody else writes the same things. Their result is visible now.
+                for one in some:
+                    try:
+                        results += await self._describe_together(tenant_id, [one], ontology)
+                    except DomainError as error:
+                        results.append(error)
+        return results
+
+    async def _describe_together(
+        self, tenant_id: TenantId, some: Sequence[Description], ontology: ResolvedOntology
+    ) -> list[Described | DomainError]:
+        results: list[Described | DomainError] = []
+        created: dict[GraphNodeId, GraphNode] = {}
+        changed: dict[GraphNodeId, GraphNode] = {}
+        async with self._unit_of_work() as uow:
+            at: dict[tuple[str, ExternalIdentifier], GraphNode] = {}
+            for type_key in {d.type_key for d in some}:
+                wanted = [d.identifier for d in some if d.type_key == type_key]
+                found = await uow.nodes.nodes_for_identifiers(tenant_id, type_key, wanted)
+                canonical = await canonical_ids(uow.nodes, tenant_id, set(found.values()))
+                nodes = await uow.nodes.get_many(tenant_id, set(canonical.values()))
+                at |= {(type_key, i): nodes[canonical[n]] for i, n in found.items()}
+            for d in some:
+                node = at.get((d.type_key, d.identifier))
+                try:
+                    names = [Alias(name) for name in dict.fromkeys([d.name, *d.aliases])]
+                    if node is None:
+                        node = GraphNode.create(
+                            tenant_id=tenant_id,
+                            type_key=d.type_key,
+                            display_name=d.name,
+                            properties=d.properties,
+                            ontology=ontology,
+                            clock=self._clock,
+                            identifiers=[d.identifier],
+                            aliases=names,
+                        )
+                        at[d.type_key, d.identifier] = created[node.id] = node
+                        results.append(Described(node, created=True))
+                        continue
+                    before = len(node.pending_events)
+                    if not d.only_if_new:
+                        node.change_properties(
+                            d.properties,
+                            ontology=ontology,
+                            clock=self._clock,
+                            display_name=d.name,
+                        )
+                        for name in names:
+                            node.add_alias(name, self._clock)
+                    if len(node.pending_events) > before and node.id not in created:
+                        changed[node.id] = node
+                    results.append(Described(node, changed=len(node.pending_events) > before))
+                except DomainError as error:
+                    results.append(error)
+            await uow.nodes.save_many(list(created.values()), list(changed.values()))
+            await uow.commit()
+        return results
+
+    async def known_to(
+        self, tenant_id: TenantId, source_system: str, type_key: str
+    ) -> dict[str, GraphNodeId]:
+        """Every thing of this type the system has a key for."""
+        async with self._unit_of_work() as uow:
+            return await uow.nodes.known_to(tenant_id, source_system, type_key)
 
     async def change_properties(
         self,

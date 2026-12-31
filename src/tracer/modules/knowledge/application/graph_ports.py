@@ -10,7 +10,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from types import TracebackType
-from typing import Protocol, Self
+from typing import Final, Protocol, Self
 
 from tracer.modules.knowledge.domain.assertions import (
     Assertion,
@@ -22,6 +22,8 @@ from tracer.modules.knowledge.domain.identity import ExternalIdentifier, GraphNo
 from tracer.modules.knowledge.domain.nodes import GraphNode
 from tracer.modules.knowledge.domain.resolved import ResolvedOntology
 from tracer.shared.identifiers import TenantId
+
+BATCH_SIZE: Final = 500  # things or facts per transaction of an import
 
 
 class TenantOntologies(Protocol):
@@ -94,8 +96,8 @@ class GraphNodeRepository(Protocol):
     async def merged_into(
         self, tenant_id: TenantId, node_ids: Collection[GraphNodeId]
     ) -> dict[GraphNodeId, GraphNodeId]:
-        """Every node these canonical nodes stand for (themselves included), in one query,
-        mapped to the canonical one."""
+        """Every node these canonical nodes stand for (themselves included), mapped to the
+        canonical one. One query per merge level."""
         ...
 
     async def search(
@@ -106,6 +108,17 @@ class GraphNodeRepository(Protocol):
 
     async def add(self, node: GraphNode) -> None:
         """Raises IdentifierTakenError if one of its identifiers already names another node."""
+        ...
+
+    async def save_many(self, created: Sequence[GraphNode], changed: Sequence[GraphNode]) -> None:
+        """Like ``add`` and ``update`` in a fixed number of statements. The changed ones may have
+        a new description and new aliases, nothing else."""
+        ...
+
+    async def known_to(
+        self, tenant_id: TenantId, source_system: str, type_key: str
+    ) -> dict[str, GraphNodeId]:
+        """Every thing of this type the system has a key for."""
         ...
 
     async def update(self, node: GraphNode) -> None:
@@ -134,11 +147,22 @@ class AssertionRepository(Protocol):
         relation_keys: Collection[str],
         sources: Collection[GraphNodeId],
         targets: Collection[GraphNodeId],
-        *,
-        lock: bool = True,
     ) -> list[Assertion]:
-        """The current, not retracted assertions from these to these nodes. Locked until commit
-        for a caller that may close them."""
+        """The current, not retracted assertions from these to these nodes. Locked until commit:
+        the caller may close them."""
+        ...
+
+    async def get_many(
+        self, tenant_id: TenantId, assertion_ids: Collection[AssertionId]
+    ) -> list[Assertion]:
+        """These assertions, locked until commit. Unknown ids are absent."""
+        ...
+
+    async def stated_by(
+        self, tenant_id: TenantId, source_system: str, source_type: str, relations: Collection[str]
+    ) -> list[tuple[AssertionId, str, str, str]]:
+        """What is believed between things this system knows, starting at this type of thing, as
+        (assertion, relation, key it starts at, key it leads to)."""
         ...
 
     async def replace(

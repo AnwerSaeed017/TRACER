@@ -12,15 +12,15 @@ from psycopg_pool import AsyncConnectionPool
 from tracer.bootstrap.composition_root import Container
 from tracer.modules.orchestration.adapters.langgraph_flow import LangGraphFlow
 from tracer.modules.orchestration.application.runner import WorkflowRunner
+from tracer.platform.database.engine import libpq_url
 
 CHECKPOINT_SCHEMA = "langgraph"  # created by migration 0010
 
 
 @asynccontextmanager
 async def open_workflow_runner(container: Container) -> AsyncIterator[WorkflowRunner]:
-    url = container.settings.database_url.get_secret_value()
     pool: AsyncConnectionPool[AsyncConnection[dict[str, Any]]] = AsyncConnectionPool(
-        url.replace("postgresql+asyncpg://", "postgresql://", 1),
+        libpq_url(container.settings.database_url.get_secret_value()),
         min_size=1,
         max_size=2,
         open=False,

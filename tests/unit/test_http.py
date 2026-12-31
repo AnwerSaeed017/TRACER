@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -135,3 +136,12 @@ def test_the_web_app_is_served_beside_the_api_with_a_strict_policy(tmp_path: Pat
     assert "default-src 'self'" in page.headers["Content-Security-Policy"]
     assert page.headers["Cache-Control"] == "no-cache"
     assert "immutable" in script.headers["Cache-Control"]
+
+
+@pytest.mark.filterwarnings("ignore::ResourceWarning")
+def test_while_the_database_is_away_the_caller_is_told_to_try_again() -> None:
+    with TestClient(_app(), raise_server_exceptions=False) as client:  # nothing listens there
+        response = client.get("/api/v1/cases", headers={"Authorization": f"Bearer {'a' * 43}"})
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "5"
+    assert response.headers["content-type"] == PROBLEM_MEDIA_TYPE

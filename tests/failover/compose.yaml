@@ -1,0 +1,26 @@
+# Two database servers instead of one, for tests/failover/trial.sh: everything the first one confirms
+# is already on the second. The addresses of both are in DATABASE_URL; the application uses whichever
+# accepts changes.
+x-database: &database
+  DATABASE_URL: postgresql+asyncpg://tracer:${POSTGRES_PASSWORD}@/tracer?host=postgres:5432&host=standby:5432&target_session_attrs=read-write
+
+services:
+  postgres:
+    environment: { PGPASSWORD: "${POSTGRES_PASSWORD}" }
+    volumes: ["./tests/failover/allow-replication.sh:/docker-entrypoint-initdb.d/allow-replication.sh:ro"]
+    restart: "no" # a server that was replaced must not come back by itself as a second leader
+
+  standby:
+    image: postgres:16
+    user: postgres
+    environment: { PGPASSWORD: "${POSTGRES_PASSWORD}" }
+    depends_on: { postgres: { condition: service_healthy } }
+    command: >-
+      sh -c "pg_basebackup -h postgres -U tracer -D /var/lib/postgresql/data/copy -R -X stream -c fast
+      && chmod 700 /var/lib/postgresql/data/copy && exec postgres -D /var/lib/postgresql/data/copy"
+    healthcheck: { test: pg_isready -U tracer, interval: 2s, retries: 30 }
+
+  migrate: { environment: { <<: *database } }
+  api: { environment: { <<: *database }, depends_on: { standby: { condition: service_healthy } } }
+  worker: { environment: { <<: *database } }
+  demo-data: { environment: { <<: *database } }

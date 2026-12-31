@@ -6,17 +6,20 @@ and is logged with the request's context.
 """
 
 import logging
+import socket
 from http import HTTPStatus
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
 from tracer.entrypoints.http.problems import problem_response
 from tracer.modules.governance.application.single_sign_on import IdentityProviderError
 from tracer.modules.governance.domain.access import PermissionDeniedError
+from tracer.platform.database.engine import is_away
 from tracer.shared.errors import (
     AuthenticationError,
     BusinessRuleError,
@@ -89,7 +92,21 @@ async def _domain_error(request: Request, exc: Exception) -> Response:
     )
 
 
+async def _database_error(request: Request, exc: Exception) -> Response:
+    if not is_away(exc):
+        raise exc
+    logger.warning("database away", extra={"path": request.url.path, "error": type(exc).__name__})
+    return problem_response(
+        HTTPStatus.SERVICE_UNAVAILABLE,
+        detail="The database cannot be reached at the moment. Please try again shortly.",
+        instance=request.url.path,
+        headers={"Retry-After": "5"},
+    )
+
+
 def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(HTTPException, _http_exception)
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(DomainError, _domain_error)
+    for kind in (DBAPIError, ConnectionError, TimeoutError, socket.gaierror):
+        app.add_exception_handler(kind, _database_error)

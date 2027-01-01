@@ -13,7 +13,7 @@ from typing import Any
 from tracer.modules.decisioning.domain.values import PlannedAction
 from tracer.modules.orchestration.application.assembly import Finding, Situation
 from tracer.modules.reasoning.domain.abduction import Diagnosis, Hypothesis, Observation
-from tracer.modules.reasoning.domain.counterfactual import Attribution
+from tracer.modules.reasoning.domain.counterfactual import Attribution, attribute
 from tracer.modules.reasoning.domain.deduction import Outcome, net
 from tracer.modules.reasoning.domain.network import (
     NO_DISRUPTION,
@@ -27,6 +27,7 @@ from tracer.modules.reasoning.domain.network import (
 from tracer.modules.reasoning.domain.recovery import (
     Limits,
     Option,
+    Scenario,
     Solution,
     Strategy,
     decide_by,
@@ -284,6 +285,25 @@ def situation_view(situation: Situation) -> Json:
         | {o.supplier_id: o.label for o in network.offers}
         | {p.id: p.label for p in network.productions if p.planned}
         | dict(network.products),
+    }
+
+
+def scenarios_of(situation: Situation) -> tuple[Scenario, ...]:
+    return tuple(Scenario(*s) for s in situation.policy.scenarios)
+
+
+def impact_view(situation: Situation, baseline: Option) -> Json:
+    """Always saved together: the page and the explanation read both."""
+    attributions = attribute(situation.network, situation.disruption)
+    # "No order is late" is only true when it is known what the report is about.
+    unclear = not any(o.late_orders for _, o in baseline.outcomes) and not (
+        situation.named and situation.all_found
+    )
+    return {
+        "situation": situation_view(situation),
+        "finding": finding_view(situation),  # for other cases to count with
+        "impact": outcome_view(baseline.likely, attributions)
+        | {"expected_total": money(baseline.expected_total), "unclear": unclear},
     }
 
 

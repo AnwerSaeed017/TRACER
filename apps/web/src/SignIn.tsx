@@ -62,6 +62,9 @@ export function SignIn({ onDone }: { onDone: () => void }) {
           From the first report to the change in your ERP: every number calculated, every step
           approved by a person.
         </p>
+        <p>
+          <a href="#/tour">See how it works on a late delivery</a>
+        </p>
         {error && (
           <p className="problem" role="alert">
             {error === "authentication failed"

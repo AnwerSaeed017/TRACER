@@ -60,24 +60,20 @@ from tracer.modules.orchestration.application.situation import SituationBuilder,
 from tracer.modules.orchestration.application.views import (
     amount_text,
     diagnosis_view,
-    finding_view,
+    impact_view,
     limits_from,
     limits_view,
-    money,
     money_from,
     option_view,
-    outcome_view,
     plain,
-    situation_view,
+    scenarios_of,
     solution_from,
 )
 from tracer.modules.reasoning.domain.abduction import diagnose
-from tracer.modules.reasoning.domain.counterfactual import attribute
 from tracer.modules.reasoning.domain.recovery import (
     Limits,
     Option,
     RecoveryPlanner,
-    Scenario,
     Strategy,
     assess,
     check,
@@ -181,13 +177,13 @@ class CaseWorkflow:
         if not case.is_open:
             return Step.END
         situation = await self._s.situations.build(case)
-        baseline = do_nothing(situation.network, situation.disruption, _scenarios(situation))
+        baseline = do_nothing(situation.network, situation.disruption, scenarios_of(situation))
         await self._note_disruption(case, situation)
         await self._s.cases.investigate(tenant, case_id, _affected(situation, baseline))
         await self._s.analyses.save(
             tenant,
             case_id,
-            _impact(situation, baseline),
+            impact_view(situation, baseline),
         )
         return Step.INVESTIGATE
 
@@ -313,9 +309,9 @@ class CaseWorkflow:
         situation = await self._s.situations.build(case)
         options = await asyncio.to_thread(
             find_options, self._s.planner, situation.network, situation.disruption,
-            _scenarios(situation), limits,
+            scenarios_of(situation), limits,
         )  # fmt: skip
-        baseline = do_nothing(situation.network, situation.disruption, _scenarios(situation))
+        baseline = do_nothing(situation.network, situation.disruption, scenarios_of(situation))
         views = [
             option_view(o, actions_for(o, situation), situation, baseline, recommended=i == 0)
             for i, o in enumerate(options)
@@ -323,7 +319,7 @@ class CaseWorkflow:
         await self._s.analyses.save(
             tenant,
             case_id,
-            _impact(situation, baseline)
+            impact_view(situation, baseline)
             | {
                 "options": {
                     "computed_at": self._s.clock.now().isoformat(),
@@ -367,7 +363,7 @@ class CaseWorkflow:
             raise BusinessRuleError(
                 f"this plan needs {len(actions)} actions, more than {MAX_ACTIONS}"
             )
-        baseline = do_nothing(situation.network, situation.disruption, _scenarios(situation))
+        baseline = do_nothing(situation.network, situation.disruption, scenarios_of(situation))
         now = self._s.clock.now()
         content = PlanContent(
             actions=actions,
@@ -630,25 +626,6 @@ class CaseWorkflow:
 # --------------------------------------------------------------------- pure helpers
 
 
-def _scenarios(situation: Situation) -> tuple[Scenario, ...]:
-    return tuple(Scenario(*s) for s in situation.policy.scenarios)
-
-
-def _impact(situation: Situation, baseline: Option) -> dict[str, Any]:
-    """Always saved together: the page and the explanation read both."""
-    attributions = attribute(situation.network, situation.disruption)
-    # "No order is late" is only true when it is known what the report is about.
-    unclear = not any(o.late_orders for _, o in baseline.outcomes) and not (
-        situation.named and situation.all_found
-    )
-    return {
-        "situation": situation_view(situation),
-        "finding": finding_view(situation),  # for other cases to count with
-        "impact": outcome_view(baseline.likely, attributions)
-        | {"expected_total": money(baseline.expected_total), "unclear": unclear},
-    }
-
-
 def _affected(situation: Situation, baseline: Option) -> AffectedEntities:
     network = situation.network
     return AffectedEntities(
@@ -668,7 +645,7 @@ def _recheck(
 ) -> tuple[Option, tuple[str, ...]]:
     """A stored option, derived again from today's data, with every reason not to use it now."""
     strategy, plan = solution_from(stored, situation.network)
-    scenarios = _scenarios(situation)
+    scenarios = scenarios_of(situation)
     option = assess(
         situation.network, situation.disruption, scenarios, strategy,
         plan.flows, plan.expedited, plan.cancelled, plan.moves,

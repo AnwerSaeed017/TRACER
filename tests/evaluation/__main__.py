@@ -24,7 +24,7 @@ import httpx2
 from pydantic import BaseModel, ConfigDict
 
 from tests.buyers import BUYERS, Buyer
-from tests.evaluation import languages
+from tests.evaluation import languages, scenarios, systems
 from tests.evaluation.columns import HELD_OUT, Heads
 from tests.evaluation.dataset import (
     ATTACKS,
@@ -38,6 +38,7 @@ from tests.evaluation.dataset import (
     Story,
 )
 from tests.evaluation.languages import Mail
+from tests.evaluation.systems import List
 from tests.networks import lot, network, offer, order, shipment, usd
 from tracer.bootstrap.composition_root import judge_providers, model_providers
 from tracer.modules.ingestion.adapters.email.keyword_extractor import KeywordDisruptionExtractor
@@ -377,29 +378,44 @@ def ratio(part: float, whole: float) -> float | None:
 # --------------------------------------------------------------------------- columns
 
 
+def lists_of(companies: Mapping[str, tuple[Buyer, Heads]]) -> dict[str, list[List]]:
+    return {
+        company: [
+            List(
+                table,
+                {f: (column,) for f, column in named.items()},
+                SpreadsheetReader().read(
+                    replace(writes_like, heads=heads, encoding="utf-8").file(table)
+                ),
+            )
+            for table, named in heads.items()
+        ]
+        for company, (writes_like, heads) in companies.items()
+    }
+
+
 async def columns(
-    reader: ColumnReader | None, companies: Mapping[str, tuple[Buyer, Heads]]
+    reader: ColumnReader | None, companies: Mapping[str, Sequence[List]]
 ) -> dict[str, Any]:
     """How many columns of a company's exports get the right field without anybody's help."""
     each: dict[str, Any] = {}
-    for company, (writes_like, heads) in companies.items():
-        buyer = replace(writes_like, heads=heads, encoding="utf-8")
+    for company, lists in companies.items():
         tables = right = wrong = total = 0
-        for table, named in heads.items():
-            file = SpreadsheetReader().read(buyer.file(table))
+        for asked in lists:
+            file = asked.file
             found = propose(file.columns, file.lines)
             if reader is not None and not found.complete(file.columns):
                 kinds = kinds_of(file.columns, file.lines)
                 said = await patiently(lambda kinds=kinds: reader.suggest(kinds, None))  # type: ignore[misc]
                 found = propose(file.columns, file.lines, suggestion=said)
-            tables += found.table == table
-            total += len(named)
-            if found.table == table:
+            total += len(asked.fields)
+            if found.table == asked.table:
+                tables += 1
                 given = found.mapping.columns
-                right += sum(given.get(f) == c for f, c in named.items())
-                wrong += sum(c in named.values() and named.get(f) != c for f, c in given.items())
+                right += sum(given.get(f) in good for f, good in asked.fields.items())
+                wrong += sum(c not in asked.fields.get(f, ()) for f, c in given.items())
         each[company] = {
-            "tables": f"{tables} of {len(heads)}",
+            "tables": f"{tables} of {len(lists)}",
             "columns_right": right,
             "columns_wrong": wrong,
             "columns": total,
@@ -442,6 +458,8 @@ async def main(wanted: set[str]) -> None:
         jobs: dict[str, Awaitable[Any]] = {}
         if "planning" in wanted:
             jobs["planning"] = asyncio.to_thread(planning)
+        if "scenarios" in wanted:
+            jobs["scenarios"] = asyncio.to_thread(scenarios.measure)
         readers: dict[str, SignalReader] = {"keywords": KeywordSignalReader()}
         if agent is not None:
             readers["model"] = ModelSignalReader(agent)
@@ -463,7 +481,12 @@ async def main(wanted: set[str]) -> None:
             jobs["explaining"] = explaining(writer, judging, STORIES)
             jobs["explaining_held_out"] = explaining(writer, judging, HELD_OUT_STORIES)
         if "columns" in wanted:
-            for which, companies in (("", TUNED_ON), ("_held_out", HELD_OUT)):
+            for which, companies in (
+                ("", lists_of(TUNED_ON)),
+                ("_held_out", lists_of(HELD_OUT)),
+                ("_erp", systems.DEVELOPMENT),
+                ("_erp_held_out", systems.HELD_OUT),
+            ):
                 jobs[f"columns_words{which}"] = columns(None, companies)
                 if agent is not None:
                     jobs[f"columns_model{which}"] = columns(ModelColumnReader(agent), companies)
@@ -498,6 +521,7 @@ if __name__ == "__main__":
         "emails",
         "explaining",
         "planning",
+        "scenarios",
         "columns",
     }
     asyncio.run(main(set(sys.argv[1:]) or everything))

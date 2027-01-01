@@ -9,6 +9,8 @@ import { NetworkPage } from "./NetworkPage";
 import { RulesPage } from "./RulesPage";
 import { SignIn } from "./SignIn";
 import { SystemPage } from "./SystemPage";
+import { ConnectPage } from "./tour/ConnectPage";
+import { TourPage } from "./tour/TourPage";
 import { useTheme } from "./theme";
 import { useApi } from "./useApi";
 
@@ -19,7 +21,11 @@ const PAGES = {
   data: ["Data", DataPage],
   rules: ["Rules", RulesPage],
   system: ["System", SystemPage],
+  tour: ["How it works", TourPage],
+  connect: ["Connect your systems", ConnectPage],
 } as const;
+/** Read once or twice: found under the name, by Ctrl K and from where they help, not in the menu. */
+const ASIDE: string[] = ["tour", "connect"];
 
 /** The open cases are read once, for the count in the menu and for the pages. */
 export type OpenCases = { data: CasePage | undefined; error: string | undefined; reload: () => Promise<void> };
@@ -29,21 +35,54 @@ export type PageProps = { id: string | undefined; me: Me; open: OpenCases };
 const OpenDocument = createContext<(id: string, quote?: string) => void>(() => {});
 export const useOpenDocument = () => useContext(OpenDocument);
 
-/** Where a page may lead: to one thing by its id, or to the form for a new report. */
-const PLACE = /^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|report)$/i;
+const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** #/page, or #/page/one-thing by its id. Only the guide to connecting has places with names. */
 const readRoute = () => {
-  const [page = "", id = ""] = location.hash.replace(/^#\/?/, "").split("/");
-  return { page: (page in PAGES ? page : "cases") as keyof typeof PAGES, id: PLACE.test(id) ? id : undefined };
+  const [name = "", id = ""] = location.hash.replace(/^#\/?/, "").split("/");
+  const page = (name in PAGES ? name : "cases") as keyof typeof PAGES;
+  return { page, id: page === "connect" || ID.test(id) ? id || undefined : undefined };
 };
 
 export function App() {
   const [signedIn, setSignedIn] = useState(session.token() !== null);
+  const [page, setPage] = useState(readRoute().page);
   useEffect(() => {
     const out = () => setSignedIn(false);
+    const changed = () => setPage(readRoute().page);
     window.addEventListener("signed-out", out);
-    return () => window.removeEventListener("signed-out", out);
+    window.addEventListener("hashchange", changed);
+    return () => {
+      window.removeEventListener("signed-out", out);
+      window.removeEventListener("hashchange", changed);
+    };
   }, []);
-  return signedIn ? <Desk /> : <SignIn onDone={() => setSignedIn(true)} />;
+  if (signedIn) return <Desk />;
+  return page === "tour" ? <Visitor /> : <SignIn onDone={() => setSignedIn(true)} />;
+}
+
+/** The introduction is open to people without an account. */
+function Visitor() {
+  const { theme, toggle } = useTheme();
+  useEffect(() => {
+    window.document.title = "How it works | TRACER";
+    window.scrollTo(0, 0);
+  }, []);
+  return (
+    <>
+      <header className="top">
+        <a className="brand" href="#/tour">
+          <img src="/mark.svg" alt="" width="22" height="22" /> TRACER
+        </a>
+        <nav />
+        <button className="quiet" onClick={toggle}>
+          {theme === "day" ? "Dark" : "Light"}
+          <span className="roomy"> mode</span>
+        </button>
+        <a href="#/cases">Sign in</a>
+      </header>
+      <TourPage />
+    </>
+  );
 }
 
 function Desk() {
@@ -85,7 +124,7 @@ function Desk() {
           <img src="/mark.svg" alt="" width="22" height="22" /> TRACER
         </a>
         <nav aria-label="Main">
-          {Object.entries(PAGES).map(([key, [label]]) => (
+          {Object.entries(PAGES).filter(([key]) => !ASIDE.includes(key)).map(([key, [label]]) => (
             <a key={key} href={`#/${key}`} aria-current={key === route.page ? "page" : undefined}>
               {label}
               {key === "cases" && waiting > 0 && (
@@ -104,12 +143,22 @@ function Desk() {
           <span className="roomy"> mode</span>
         </button>
         {me.data && (
-          <details className="who">
+          <details
+            className="who"
+            onClick={(event) => {
+              if ((event.target as Element).closest("a")) event.currentTarget.open = false;
+            }}
+          >
             <summary>{me.data.name}</summary>
             <div>
               <p>
                 {me.data.role} at {me.data.tenant}
               </p>
+              {ASIDE.map((key) => (
+                <a key={key} href={`#/${key}`}>
+                  {PAGES[key as keyof typeof PAGES][0]}
+                </a>
+              ))}
               <button onClick={session.end}>Sign out</button>
             </div>
           </details>

@@ -33,8 +33,9 @@ const PAKISTAN: Record<string, string> = {
 };
 
 async function setUp(admin: Page, currency: string, zone: string): Promise<void> {
-  await admin.getByRole("link", { name: "Bring your lists" }).click();
-  await admin.getByRole("link", { name: "Set currency and time zone" }).click();
+  await admin.getByRole("link", { name: "Connect your systems" }).click();
+  await admin.getByRole("link", { name: /^SAP, Dynamics/ }).click();
+  await admin.getByRole("link", { name: "Open the rules" }).click();
   await admin.getByLabel("Currency of all amounts").fill(currency);
   await admin.getByLabel(/Time zone/).fill(zone);
   // Amounts of another currency are never taken over: each one is stated again.
@@ -84,7 +85,7 @@ test("Bochum: a column nobody could guess, then a job that sends the list every 
   await expect(admin.getByRole("cell", { name: "1250", exact: true })).toBeVisible(); // not 1.25
   await admin.getByRole("button", { name: "Import 2 lines" }).click();
 
-  await admin.getByLabel("Name of the job").fill("Nightly SAP export");
+  await admin.getByLabel("Name of the program").fill("Nightly SAP export");
   await admin.getByRole("button", { name: "Create a token" }).click();
   const token = await admin.locator("code").innerText();
   const [, path] = /(\/api\/v1\/tables\/\S+)/.exec(await admin.locator("pre.command").innerText())!;

@@ -103,6 +103,12 @@ _WORK_CENTER: Final = Field(
     gives="what is late also waits until the machine is free; if it needs several: the busiest",
     relation="OCCUPIES",
 )
+_PRICE_FOR: Final = Field(
+    name="price_for",
+    label="Quantity the price is for",
+    reads=Reads.QUANTITY,
+    gives="without it: one",
+)
 _CURRENCY: Final = Field(name="currency", label="Currency", reads=Reads.CURRENCY)
 _LINE: Final = Field(
     name="line", label="Line number", reads=Reads.CODE, gives="tells the parts of one order apart"
@@ -206,6 +212,7 @@ TABLES: Final[Mapping[str, Table]] = {
                       gives="what a carrier's problem hits"),
                 Field(name="price", label="Price per unit", reads=Reads.MONEY,
                       gives="what cancelling saves"),
+                _PRICE_FOR,
                 Field(name="value", label="Value of the line", reads=Reads.MONEY,
                       gives="what cancelling saves"),
                 Field(name="cancellation_fee", label="Cancellation fee of the order",
@@ -260,8 +267,7 @@ TABLES: Final[Mapping[str, Table]] = {
                 *_product(),
                 Field(name="price", label="Price", reads=Reads.MONEY, required=True),
                 _CURRENCY,
-                Field(name="price_for", label="Quantity the price is for", reads=Reads.QUANTITY,
-                      gives="without it: one"),
+                _PRICE_FOR,
                 Field(name="unit", label="Unit", reads=Reads.UNIT,
                       gives="without it: the unit of the product, or pieces"),
                 Field(name="lead_time", label="Delivery time in days", reads=Reads.DAYS,

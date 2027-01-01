@@ -33,6 +33,7 @@ def test_every_kind_the_extractor_emits_is_one_the_consumer_accepts() -> None:
     [
         ("SHIP-501 delayed", "", "shipment_delay"),
         ("Update", "Your order has been postponed to Friday", "shipment_delay"),
+        ("PO-1048", "Your bearings will arrive 7 days later than planned", "shipment_delay"),
         ("Karachi port closed", "All vessels delayed by 48h", "port_congestion"),  # specific wins
         ("Notice", "Force majeure declared at our plant", "supplier_failure"),
         ("Batch 44", "Failed inspection: surface defect found", "quality_issue"),

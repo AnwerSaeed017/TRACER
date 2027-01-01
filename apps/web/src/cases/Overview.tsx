@@ -45,7 +45,23 @@ export function Overview(props: { me: Me; open: OpenCases; onReport: (email?: Un
           </button>
         )}
       </header>
-      {needed.length > 0 && (
+      {needed.length === 3 && (
+        <section className="note first">
+          <h2>{props.me.tenant} has no data here yet</h2>
+          <p>
+            See in a few minutes what TRACER does with one late delivery, or begin with your own orders right away.
+          </p>
+          <div className="actions">
+            <a className="button primary" href="#/tour">
+              See how it works
+            </a>
+            <a className="button" href="#/connect">
+              Connect your systems
+            </a>
+          </div>
+        </section>
+      )}
+      {needed.length > 0 && needed.length < 3 && (
         <p className="note">
           Plans need your {needed.map((t) => t.label.toLowerCase()).join(", ")}.{" "}
           <a href="#/data">Bring your lists</a>

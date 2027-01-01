@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OrderOutcome } from "../api";
-import { money, value, words } from "../format";
+import { money, showTimesOf, startOfDay, value, words } from "../format";
 import { lateness, orderRows, timeScale } from "./scale";
 
 const order = (id: string, late_days: number, due_at = "2026-11-11T09:00:00Z"): OrderOutcome => ({
@@ -9,6 +9,18 @@ const order = (id: string, late_days: number, due_at = "2026-11-11T09:00:00Z"): 
 }); // prettier-ignore
 
 describe("time scale", () => {
+  it("begins a day when it begins at the company, wherever the reader is", () => {
+    const noon = Date.parse("2026-11-05T12:00:00Z");
+    for (const [zone, begins] of [
+      ["Asia/Karachi", "2026-11-04T19:00:00.000Z"],
+      ["America/Chicago", "2026-11-05T06:00:00.000Z"],
+      ["UTC", "2026-11-05T00:00:00.000Z"],
+    ] as const) {
+      showTimesOf(zone);
+      expect(new Date(startOfDay(noon)).toISOString()).toBe(begins);
+    }
+  });
+
   it("keeps every date inside the board and in order", () => {
     const { at, ticks } = timeScale(["2026-11-05T09:00:00Z", "2026-11-20T09:00:00Z"]);
     const [first, last] = [at("2026-11-05T09:00:00Z"), at("2026-11-20T09:00:00Z")];

@@ -1,8 +1,9 @@
 import { useState, type DragEvent } from "react";
-import { call, type Connection, type ImportReport, type LinesRead, type Look, type Policy, type Table } from "../api";
+import { call, type ImportReport, type LinesRead, type Look, type Policy, type Table } from "../api";
 import type { PageProps } from "../App";
-import { count, day, moment } from "../format";
+import { count, moment } from "../format";
 import { useAction, useApi } from "../useApi";
+import { Access } from "./Access";
 import { FileCheck } from "./FileCheck";
 import { couldHave, sourceOf, stillNeeded } from "./mapping";
 
@@ -68,7 +69,8 @@ export function DataPage({ me }: PageProps) {
       </h1>
       <p className="lead">
         Export these lists from your business system as Excel or CSV, in your own language and with your
-        own column names. Each one makes more possible, in any order.
+        own column names. Each one makes more possible, in any order.{" "}
+        <a href="#/connect">Odoo and ERPNext can send them by themselves</a>.
       </p>
 
       {admin && policy.data?.version === 0 && (
@@ -183,9 +185,6 @@ function Done({ table, result, source }: { table: Table; result: Imported; sourc
 
 /** A nightly job sends the files; it can do nothing else. */
 function Programs({ tables, source }: { tables: Table[]; source: string }) {
-  const { data, reload } = useApi<Connection[]>("/connections");
-  const { busy, error, run } = useAction();
-  const [token, setToken] = useState<string | null>(null);
   const known = tables.filter((t) => t.mappings.length);
   if (known.length === 0) return null; // the first files are brought by hand
   const example = known.find((t) => t.as_of) ?? known[0]!;
@@ -199,52 +198,7 @@ function Programs({ tables, source }: { tables: Table[]; source: string }) {
       <pre className="command">
         {`curl -X PUT -H "Authorization: Bearer $TRACER_TOKEN" --data-binary @${example.key}.csv \\\n  ${location.origin}/api/v1/tables/${example.mappings[0]?.source_system ?? source}/${example.key}`}
       </pre>
-      {data && data.length > 0 && (
-        <ul className="plain">
-          {data.map((c) => (
-            <li key={c.id}>
-              {c.name}, valid until {day(c.expires_at)} {new Date(c.expires_at).getFullYear()}{" "}
-              <button
-                className="link"
-                disabled={busy !== null}
-                onClick={() =>
-                  void run("end", async () => {
-                    await call("DELETE", `/connections/${c.id}`);
-                    setToken(null); // it may be the one that has just ended
-                    await reload();
-                  })
-                }
-              >
-                End access
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {token ? (
-        <p className="note" role="status">
-          Copy this token into the job now. It is not shown again: <code>{token}</code>
-        </p>
-      ) : (
-        <form
-          className="inline"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const name = String(new FormData(event.currentTarget).get("name"));
-            void run("connect", async () => {
-              setToken((await call<{ token: string }>("POST", "/connections", { name })).token);
-              await reload();
-            });
-          }}
-        >
-          <label>
-            Name of the job
-            <input name="name" required maxLength={100} placeholder="Nightly ERP export" />
-          </label>
-          <button disabled={busy !== null}>Create a token</button>
-        </form>
-      )}
-      {error && <p className="problem">{error}</p>}
+      <Access name="Nightly ERP export" />
     </section>
   );
 }

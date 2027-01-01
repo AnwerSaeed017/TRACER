@@ -1,5 +1,5 @@
 {
-  "measured_at": "2026-12-31T23:33:48+00:00",
+  "measured_at": "2027-01-01T00:36:04+00:00",
   "prompt_versions": {
     "read_signals": 2,
     "explain_case": 3
@@ -364,8 +364,8 @@
     }
   },
   "columns_words_held_out": {
-    "share_right": 0.709,
-    "share_wrong": 0.045,
+    "share_right": 0.701,
+    "share_wrong": 0.04,
     "columns": 375,
     "companies": {
       "SAP, technical names": {
@@ -376,14 +376,14 @@
       },
       "Odoo export": {
         "tables": "5 of 6",
-        "columns_right": 24,
+        "columns_right": 26,
         "columns_wrong": 3,
         "columns": 33
       },
       "ERPNext export": {
         "tables": "5 of 6",
-        "columns_right": 19,
-        "columns_wrong": 1,
+        "columns_right": 18,
+        "columns_wrong": 2,
         "columns": 30
       },
       "Business Central": {
@@ -412,14 +412,14 @@
       },
       "Spain": {
         "tables": "7 of 7",
-        "columns_right": 31,
-        "columns_wrong": 4,
+        "columns_right": 35,
+        "columns_wrong": 0,
         "columns": 41
       },
       "India, Tally": {
-        "tables": "4 of 5",
-        "columns_right": 21,
-        "columns_wrong": 4,
+        "tables": "3 of 5",
+        "columns_right": 15,
+        "columns_wrong": 3,
         "columns": 27
       },
       "South Korea": {
@@ -430,8 +430,8 @@
       },
       "Vietnam": {
         "tables": "2 of 5",
-        "columns_right": 2,
-        "columns_wrong": 0,
+        "columns_right": 0,
+        "columns_wrong": 2,
         "columns": 31
       }
     }
@@ -573,5 +573,207 @@
     "false_alarms": 4,
     "states_a_cause": 44,
     "cause_right": 37
+  },
+  "columns_words_erp": {
+    "share_right": 1.0,
+    "share_wrong": 0.01,
+    "columns": 98,
+    "companies": {
+      "SAP, field names": {
+        "tables": "6 of 6",
+        "columns_right": 43,
+        "columns_wrong": 0,
+        "columns": 43
+      },
+      "SAP, field descriptions": {
+        "tables": "3 of 3",
+        "columns_right": 24,
+        "columns_wrong": 0,
+        "columns": 24
+      },
+      "Dynamics 365": {
+        "tables": "4 of 4",
+        "columns_right": 31,
+        "columns_wrong": 1,
+        "columns": 31
+      }
+    }
+  },
+  "columns_words_erp_held_out": {
+    "share_right": 0.672,
+    "share_wrong": 0.172,
+    "columns": 64,
+    "companies": {
+      "Oracle": {
+        "tables": "3 of 4",
+        "columns_right": 19,
+        "columns_wrong": 6,
+        "columns": 31
+      },
+      "NetSuite": {
+        "tables": "2 of 3",
+        "columns_right": 17,
+        "columns_wrong": 1,
+        "columns": 24
+      },
+      "Business Central, API": {
+        "tables": "1 of 1",
+        "columns_right": 7,
+        "columns_wrong": 4,
+        "columns": 9
+      }
+    }
+  },
+  "scenarios": {
+    "cases": 160,
+    "average_cost": {
+      "enough in stock: leave it alone": {
+        "nothing": 0,
+        "first come": 0,
+        "spreadsheet": 0,
+        "tracer": 0,
+        "tracer_against_spreadsheet": {
+          "cheaper": 0,
+          "same": 20,
+          "dearer": 0
+        }
+      },
+      "too few goods for three orders": {
+        "nothing": 6614,
+        "first come": 6614,
+        "spreadsheet": 1966,
+        "tracer": 1886,
+        "tracer_against_spreadsheet": {
+          "cheaper": 2,
+          "same": 18,
+          "dearer": 0
+        }
+      },
+      "the other site needs its stock later": {
+        "nothing": 3205,
+        "first come": 3205,
+        "spreadsheet": 987,
+        "tracer": 720,
+        "tracer_against_spreadsheet": {
+          "cheaper": 19,
+          "same": 1,
+          "dearer": 0
+        }
+      },
+      "buy elsewhere, call off the late order": {
+        "nothing": 5867,
+        "first come": 5867,
+        "spreadsheet": 2847,
+        "tracer": 1083,
+        "tracer_against_spreadsheet": {
+          "cheaper": 20,
+          "same": 0,
+          "dearer": 0
+        }
+      },
+      "a late part and a busy machine": {
+        "nothing": 3007,
+        "first come": 3007,
+        "spreadsheet": 2902,
+        "tracer": 3007,
+        "tracer_against_spreadsheet": {
+          "cheaper": 5,
+          "same": 8,
+          "dearer": 7
+        }
+      },
+      "two deliveries fail, one stock": {
+        "nothing": 14758,
+        "first come": 16174,
+        "spreadsheet": 2640,
+        "tracer": 1840,
+        "tracer_against_spreadsheet": {
+          "cheaper": 15,
+          "same": 0,
+          "dearer": 5
+        }
+      },
+      "a blocked batch": {
+        "nothing": 5838,
+        "first come": 10006,
+        "spreadsheet": 269,
+        "tracer": 270,
+        "tracer_against_spreadsheet": {
+          "cheaper": 7,
+          "same": 11,
+          "dearer": 2
+        }
+      },
+      "cheap but risky, or dear but certain": {
+        "nothing": 6028,
+        "first come": 6028,
+        "spreadsheet": 1023,
+        "tracer": 1035,
+        "tracer_against_spreadsheet": {
+          "cheaper": 3,
+          "same": 13,
+          "dearer": 4
+        }
+      }
+    },
+    "all": {
+      "nothing": {
+        "cost": 5665,
+        "spend": 0,
+        "late_orders": 414,
+        "late_order_days": 4286,
+        "made_late_by_it": 0,
+        "impossible": 0,
+        "both_scorers_agree": 160
+      },
+      "first come": {
+        "cost": 6363,
+        "spend": 0,
+        "late_orders": 423,
+        "late_order_days": 4452,
+        "made_late_by_it": 46,
+        "impossible": 0,
+        "both_scorers_agree": 160
+      },
+      "spreadsheet": {
+        "cost": 1579,
+        "spend": 446,
+        "late_orders": 180,
+        "late_order_days": 1257,
+        "made_late_by_it": 24,
+        "impossible": 0,
+        "both_scorers_agree": 160
+      },
+      "tracer": {
+        "cost": 1230,
+        "spend": 455,
+        "late_orders": 149,
+        "late_order_days": 792,
+        "made_late_by_it": 25,
+        "impossible": 0,
+        "both_scorers_agree": 160
+      }
+    },
+    "tracer_against": {
+      "nothing": {
+        "cheaper": 124,
+        "same": 28,
+        "dearer": 8
+      },
+      "first come": {
+        "cheaper": 125,
+        "same": 27,
+        "dearer": 8
+      },
+      "spreadsheet": {
+        "cheaper": 71,
+        "same": 71,
+        "dearer": 18
+      }
+    },
+    "milliseconds": {
+      "median": 30,
+      "p95": 466
+    }
   }
 }

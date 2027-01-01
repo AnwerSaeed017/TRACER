@@ -334,7 +334,7 @@ class _Translator:
             if value is not None:
                 value = value * left / line["quantity"]
             elif "price" in line:
-                value = line["price"] * left
+                value = line["price"] / (line.get("price_for") or 1) * left
             line = {**line, "left": self._amount({**line, "quantity": left}), "value": value}
             for amount in ("value", "penalty", "cancellation_fee"):
                 self._money(line, amount)  # refused here, the message names this line

@@ -19,7 +19,6 @@ export function Options({ data, me, shown, onShow, onChanged }: Props) {
   const open = data.status === "investigating" || data.status === "detected";
   const mayPlan = open && me.role !== "viewer";
   const other = items.find((o) => o.strategy === shown && o.strategy !== proposed);
-  const most = Math.max(1, ...items.map((o) => Number(o.worst_total.amount)));
   const post = (path: string, body: unknown) =>
     call<Case>("POST", `/cases/${data.id}/${path}`, body).then(onChanged);
 
@@ -46,6 +45,51 @@ export function Options({ data, me, shown, onShow, onChanged }: Props) {
         Calculated {moment(computed_at)}
         {because && `, because ${because}`}. Select a row to see its effect below.
       </p>
+      <Comparison items={items} shown={shown} proposed={proposed} onShow={onShow} />
+      {mayPlan && (
+        <div className="actions">
+          {other && (
+            <button
+              disabled={busy !== null}
+              onClick={() => void run("choose", () => post("choose", { strategy: other.strategy }))}
+            >
+              Propose “{strategy(other.strategy)}” instead
+            </button>
+          )}
+          <button aria-expanded={changing} onClick={() => setChanging(!changing)}>
+            Plan again
+          </button>
+        </div>
+      )}
+      {error && (
+        <p className="problem" role="alert">
+          {error}
+        </p>
+      )}
+      {changing && mayPlan && (
+        <LimitsForm
+          data={data}
+          busy={busy !== null}
+          onPlan={(limits) =>
+            void run("replan", () => post("replan", limits).then(() => setChanging(false)))
+          }
+        />
+      )}
+    </section>
+  );
+}
+
+/** What each way out costs now, and what it leads to. Choosing a row shows its effect. */
+export function Comparison(props: {
+  items: Option[];
+  shown: string | null;
+  proposed: string | undefined;
+  onShow: (strategy: string) => void;
+}) {
+  const { items, shown, proposed, onShow } = props;
+  const most = Math.max(1, ...items.map((o) => Number(o.worst_total.amount)));
+  return (
+    <>
       <table className="options">
         <thead>
           <tr>
@@ -100,36 +144,7 @@ export function Options({ data, me, shown, onShow, onChanged }: Props) {
         Totals are spend plus late penalties{items.some((o) => saved(o) > 0) && ", less what is cancelled"}, weighted over{" "}
         {items[0]?.scenarios.map((s) => `${s.name} (${s.percent}%)`).join(", ")}.
       </p>
-      {mayPlan && (
-        <div className="actions">
-          {other && (
-            <button
-              disabled={busy !== null}
-              onClick={() => void run("choose", () => post("choose", { strategy: other.strategy }))}
-            >
-              Propose “{strategy(other.strategy)}” instead
-            </button>
-          )}
-          <button aria-expanded={changing} onClick={() => setChanging(!changing)}>
-            Plan again
-          </button>
-        </div>
-      )}
-      {error && (
-        <p className="problem" role="alert">
-          {error}
-        </p>
-      )}
-      {changing && mayPlan && (
-        <LimitsForm
-          data={data}
-          busy={busy !== null}
-          onPlan={(limits) =>
-            void run("replan", () => post("replan", limits).then(() => setChanging(false)))
-          }
-        />
-      )}
-    </section>
+    </>
   );
 }
 

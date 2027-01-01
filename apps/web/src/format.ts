@@ -10,6 +10,13 @@ export function money({ amount, currency }: Amount): string {
 let zone: string | undefined;
 export const showTimesOf = (timeZone: string) => void (zone = timeZone);
 
+/** The moment the day of ``at`` begins, in the company's time zone. */
+export function startOfDay(at: number): number {
+  const there = Date.parse(`${new Date(at).toLocaleString("en-US", { timeZone: zone })} UTC`); // whole seconds
+  const ahead = there - Math.floor(at / 1000) * 1000;
+  return Math.floor((at + ahead) / 86_400_000) * 86_400_000 - ahead;
+}
+
 export const day = (iso: string) =>
   new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: zone });
 

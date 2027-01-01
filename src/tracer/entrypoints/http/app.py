@@ -18,6 +18,7 @@ from tracer.entrypoints.http.error_handlers import register_error_handlers
 from tracer.entrypoints.http.middleware import RequestContextMiddleware
 from tracer.entrypoints.http.routers import (
     cases,
+    example,
     health,
     knowledge,
     operations,
@@ -59,6 +60,7 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(health.router)
     app.include_router(webhooks.router)
     app.include_router(sign_in.router)
+    app.include_router(example.router)
     app.include_router(cases.router)
     app.include_router(knowledge.router)
     app.include_router(operations.router)

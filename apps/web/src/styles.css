@@ -51,8 +51,10 @@ button {
 }
 button:hover { background: var(--shallow); }
 button:disabled { opacity: 0.55; cursor: progress; }
-button.primary { background: var(--ink); color: var(--paper); }
-button.primary:hover { background: color-mix(in srgb, var(--ink) 84%, var(--water)); }
+a.button { display: inline-flex; align-items: center; min-height: 34px; padding: 5px 14px; border: 1px solid var(--ink); border-radius: 3px; color: inherit; text-decoration: none; }
+a.button:hover { background: var(--shallow); }
+button.primary, a.primary { background: var(--ink); color: var(--paper); }
+button.primary:hover, a.primary:hover { background: color-mix(in srgb, var(--ink) 84%, var(--water)); }
 button.quiet { border-color: transparent; padding-inline: 8px; text-decoration: underline; text-underline-offset: 3px; }
 button.link { min-height: 0; padding: 0; border: 0; background: none; text-align: left; text-decoration: underline; }
 input:not([type="checkbox"], [type="radio"]), select, textarea {
@@ -382,6 +384,58 @@ dialog form { float: right; }
 dialog pre { margin: 16px 0 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 mark { background: var(--land); color: inherit; padding: 1px 2px; }
 
+/* ------------------------------------------------ introduction and connection */
+
+/* A course on a chart: waypoints on a line that is drawn as far as one has read. */
+.tour { background: var(--paper); }
+.standing { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 28px; padding: 8px 32px; background: var(--land); font-variant-numeric: tabular-nums; }
+.standing span:first-child { flex: 1; }
+.standing b.late { color: color-mix(in srgb, var(--late) 88%, var(--ink)); }
+.standing b { margin: 0 4px; }
+.course { list-style: none; counter-reset: waypoint; position: relative; max-width: 1320px; margin-inline: auto; padding: 0 32px; }
+.course > li { counter-increment: waypoint; position: relative; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px 56px; align-items: center; padding: 72px 0 72px 64px; }
+.course > li::before { content: counter(waypoint); position: absolute; z-index: 1; left: 0; top: 74px; width: 32px; height: 32px; display: grid; place-items: center; border: 2px solid var(--ink); border-radius: 50%; background: var(--paper); font-weight: 700; }
+.course > li:not(:last-child)::after { content: ""; position: absolute; left: 15px; top: 106px; bottom: -74px; border-left: 2px dashed var(--ink-2); }
+.course > li > * { min-width: 0; }
+.course > li > div:first-child { display: grid; gap: 16px; align-self: start; justify-items: start; position: sticky; top: 84px; }
+.course h1 { font-size: clamp(28px, 3.1vw, 42px); line-height: 1.15; }
+.course h1 span { display: block; }
+.course > li > div:first-child h2 { font-size: 26px; line-height: 1.2; text-wrap: balance; }
+.course > li > div p { max-width: 62ch; }
+.course fieldset { margin-top: 4px; }
+.tour .bar button { min-height: 40px; }
+.tour .actions > * { min-height: 46px; padding-inline: 20px; }
+.mail { padding: 28px 32px; background: var(--field); border: 1px solid var(--line); display: grid; gap: 14px; transform-origin: top left; animation: arrive 0.6s ease-out backwards; }
+.mail mark { white-space: nowrap; }
+.mail pre { margin: 0; font: inherit; font-size: 16px; line-height: 1.65; white-space: pre-wrap; }
+.mail figcaption { padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+@keyframes arrive { from { opacity: 0; transform: translateY(-18px) rotate(-1deg); } }
+.compared { display: grid; gap: 22px; }
+.compared .hint { margin-top: -12px; }
+.steps { display: grid; gap: 18px; padding: 24px 28px; background: var(--shallow); font-size: 15px; }
+.twice { display: grid; grid-template-columns: 1fr 1fr; }
+.twice section { padding: 22px 26px; display: grid; gap: 8px; align-content: start; background: var(--shallow); }
+.twice section + section { background: var(--water); border-left: 4px solid var(--plan); }
+.twice s { color: var(--late); }
+.systems { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 10px; }
+.systems li { display: grid; }
+.systems a { display: grid; gap: 6px; align-content: start; padding: 16px 18px; border: 1px solid var(--line); border-radius: 3px; color: inherit; text-decoration: none; }
+.systems a:hover { border-color: var(--ink); background: var(--shallow); }
+.systems a[aria-current] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.systems span { font-size: 12px; color: var(--ink-2); }
+.sheet .systems { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
+.course.short { padding: 0; margin: 8px 0 0; }
+.course.short > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 0 0 40px 52px; justify-items: start; }
+.course.short > li::before { top: -3px; }
+.course.short > li::after { top: 29px; bottom: 3px; }
+.course.short > li.done::before { background: var(--ink); color: var(--paper); }
+.course.short > li.done::after { border-left-style: solid; }
+.course.short > li > h2 { font-size: 19px; }
+.course.short p { max-width: 68ch; }
+.course.short > li > :is(pre, table) { width: 100%; }
+.first { display: grid; gap: 12px; padding: 24px 28px; }
+.first h2 { font-size: 20px; }
+
 /* -------------------------------------------------------------------- data */
 
 .drop { display: grid; gap: 6px; padding: 26px; border: 2px dashed var(--ink-2); border-radius: 3px; cursor: pointer; }
@@ -456,9 +510,20 @@ code { overflow-wrap: anywhere; }
   .map svg { display: none; }
   .map .center, .map .group { position: static !important; width: auto !important; }
   .map .center { order: -1; }
+  .course { padding: 0 16px; }
+  .course > li { grid-template-columns: minmax(0, 1fr); padding: 40px 0 8px; }
+  .course > li::before, .course > li > div:first-child { position: static; }
+  .course > li:not(:last-child)::after { display: none; }
+  .course.short > li { padding: 0 0 32px; }
+  .standing { padding: 8px 16px; gap: 2px 16px; font-size: 12px; }
+  .standing span:first-child { flex: 1 0 60%; }
+  .mail, .steps { padding: 20px; }
+  .twice { grid-template-columns: minmax(0, 1fr); }
+  .twice section + section { border-left: 0; border-top: 4px solid var(--plan); }
   .seachart { position: static; height: 190px; order: -1; }
   .ways { padding: 32px 20px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
+  .mail { animation: none; }
 }

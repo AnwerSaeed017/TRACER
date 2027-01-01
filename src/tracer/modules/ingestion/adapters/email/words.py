@@ -86,6 +86,7 @@ KIND_WORDS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     )),
     ("shipment_delay", (
         "*delayed", "*delay", "*postponed", "*rescheduled", "running late", "late delivery",
+        "later than planned", "later than expected", "later than agreed", "later than scheduled", "days later", "weeks later",
         "verspät", "verzöger", "*verzug|", "später als geplant", "tage später", "wochen später", "verschoben", "verschieb",
         "retard|", "retards|", "retardé", "reporté", "repoussé", "décalé", "différé",
         "retras", "demora", "aplazad", "pospuest", "posterga", "llegará tarde",

@@ -1,4 +1,5 @@
 import type { OrderOutcome, Outcome } from "../api";
+import { startOfDay } from "../format";
 
 const DAY = 86_400_000;
 
@@ -12,10 +13,9 @@ export function timeScale(dates: string[]): Scale {
   const at = (iso: string) => ((Date.parse(iso) - start) / span) * 100;
   const days = span / DAY;
   const step = [1, 2, 7, 14, 28].find((s) => days / s <= 8) ?? 56;
-  const midnight = new Date(start);
-  midnight.setHours(24, 0, 0, 0);
+  const midnight = startOfDay(start) + DAY;
   const ticks = [];
-  for (let t = midnight.getTime(); t < start + span; t += step * DAY) {
+  for (let t = midnight; t < start + span; t += step * DAY) {
     const iso = new Date(t).toISOString();
     ticks.push({ iso, left: at(iso) });
   }

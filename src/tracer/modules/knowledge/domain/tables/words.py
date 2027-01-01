@@ -101,11 +101,11 @@ MEANINGS: Final = _spread(
         "NAME": "name, title, desc, description, bezeichnung, beschreibung, kurztext, nombre, nome, nom, "
         "nazwa, opis, descripcion, descricao, descrizione, designation, intitule, razon social, "
         "razao social, raison sociale, ragione sociale, ad, adi, unvan, isim, aciklama, nama, deskripsi, "
-        "naam, omschrijving, наименование, название, 名称, 名, اسم, نام, maktx",
+        "naam, omschrijving, наименование, название, 名称, 名, اسم, نام, maktx, txz01, short text",
         "PRODUCT": "product, item, sku, material, article, part no, part number, artikel, stock code, "
         "producto, articulo, produto, prodotto, articolo, reference, urun, malzeme, stok kodu, produk, "
         "barang, towar, produkt, indeks, товар, номенклатура, материал, артикул, 品目, 品番, 品名, 商品, "
-        "製品, 物料, 产品, صنف, منتج, matnr, maktx",
+        "製品, 物料, 产品, صنف, منتج, matnr, maktx, txz01",
         "COMPONENT": "component, child, raw material, ingredient, komponente, insumo, materia prima, "
         "composant, componente, bilesen, hammadde, komponen, bahan baku, skladnik, surowiec, компонент, "
         "сырье, 部品, 構成品目, 子品目, 组件, 子件, 原料, مكون, idnrk",
@@ -118,11 +118,14 @@ MEANINGS: Final = _spread(
         "SITE": "warehouse, site, plant, location, whs, depot, store, godown, ship to, ship from, lager, "
         "werk, almacen, bodega, planta, centro, deposito, armazem, filial, entrepot, magasin, magazzino, "
         "ambar, depo, gudang, pabrik, magazyn, magazijn, склад, 倉庫, 工場, 拠点, 仓库, 工厂, مخزن, "
-        "مستودع, werks, lgort",
+        "مستودع, werks, dwerk",
+        # Inside a site. Read as one only where nothing better is there.
+        "SHELF": "storage location, warehouse location, subinventory, sub inventory, locator, bin, shelf, "
+        "lagerort, lagerplatz, ubicacion, emplacement, ubicazione, lgort",
         "ORDER": "order, po, so, mo, wo, voucher, document, bestell, auftrag, beleg, pedido, orden, ordem, "
         "commande, ordine, siparis, emri, pesanan, spk, zamowien, zlecen, заказ, 発注, 受注, 注文, 伝票, "
         "製造指図, 订单, 工单, أمر, طلب, ebeln, vbeln, aufnr",
-        "PURCHASE": "purchase, buying, po, einkauf, bestell, compra, achat, acquisto, satinalma, pembelian, "
+        "PURCHASE": "purchase, purchasing, buying, po, einkauf, bestell, compra, achat, acquisto, satinalma, pembelian, "
         "zakup, inkoop, закуп, поставщику, 発注, 采购, شراء, ebeln",
         "SALE": "sales, so, verkauf, kundenauftrag, auftrag, venta, venda, vente, vendita, satis, "
         "penjualan, sprzedaz, verkoop, продаж, покупателя, 受注, 销售, بيع, vbeln",
@@ -133,14 +136,14 @@ MEANINGS: Final = _spread(
         "baris, pozycja, regel, строка, 明細, 行, سطر, بند, ebelp, posnr",
         "QUANTITY": "quantity, qty, menge, cantidad, quantidade, qtd, qtde, quantite, qte, quantita, "
         "miktar, jumlah, kuantitas, ilosc, aantal, hoeveelheid, количество, кол во, 数量, 数, كمية, "
-        "مقدار, kwmeng",
+        "مقدار, kwmeng, psmng",
         "STOCK": "stock, on hand, balance, inventory, bestand, vorrat, frei verwendbar, existencia, saldo, "
         "estoque, giacenza, stok, zapas, stan magazynowy, voorraad, остаток, запас, 在庫, 库存, رصيد, "
         "مخزون, labst",
         "SAFETY": "safety, reorder, sicherheit, mindestbestand, seguridad, seguranca, securite, sicurezza, "
         "emniyet, pengaman, bezpieczenstwa, veiligheid, страховой, 安全, أمان, eisbe",
         "MINIMUM": "minimum, moq, min, mindest, minimo, minima, minimal, asgari, минимал, 最小, 最低, "
-        "حد الأدنى, bstmi",
+        "حد الأدنى, bstmi, minbm",
         "AVAILABLE": "available, capacity, lieferbar, verfugbar, kapazitat, disponible, disponivel, "
         "disponibile, capacidad, capacidade, capacite, mevcut, kapasite, tersedia, kapasitas, dostepna, "
         "dostepne, beschikbaar, доступн, 供給可能, 生産能力, 可供, 产能, متاح",
@@ -151,14 +154,16 @@ MEANINGS: Final = _spread(
         "eindt, vdatu, edatu",
         "ARRIVAL": "arrival, eta, receipt, eingang, llegada, chegada, arrivee, arrivo, varis, tiba, "
         "kedatangan, przyjazd, aankomst, прибыти, поступлени, 入荷, 到货, 到着, وصول, eindt",
-        "DELIVERY": "deliver, shipment, shipping, liefer, entrega, livraison, consegna, teslim, termin "
+        "DELIVERY": "deliver, shipment, liefer, entrega, livraison, consegna, teslim, termin "
         "tarihi, kirim, dostaw, realizacji, levering, поставк, отгрузк, доставк, 納期, 納入, 出荷, 交货, "
         "تسليم, توريد, vdatu",
-        "EXPECTED": "expected, scheduled, prevista, previsto, prevue, estimated, beklenen, oczekiwan, "
+        "DISPATCH": "ship date, shipping date, shipping, dispatch, goods issue, versand, despacho, expedition, "
+        "spedizione, sevk tarihi, pengiriman",
+        "EXPECTED": "expected, scheduled, confirmed, prevista, previsto, prevue, estimated, beklenen, oczekiwan, "
         "verwacht, ожидаем, 予定, 预计, متوقع",
         "DUE": "due, promise, promised, required, need by, requested, wunsch, prometida, compromiso, "
         "promise, promesse, jatuh tempo, obiecan, требуем, 希望, 要求, موعد",
-        "ORIGINAL": "original, statistical, initial, ursprung, inicial, ilk tarih, awal, pierwotn, 当初, 原, "
+        "ORIGINAL": "original, statistic, initial, ursprung, inicial, ilk tarih, awal, pierwotn, 当初, 原, "
         "slfdt",
         "RECEIVED": "received, geliefert, wareneingang, recibid, recebid, recu, ricevut, gelen, "
         "teslim alinan, diterima, przyjet, ontvangen, получено, 入荷済, 受入, 已收, مستلم, wemng",
@@ -172,6 +177,7 @@ MEANINGS: Final = _spread(
         "перевозчик, 運送会社, 船会社, 承运人, ناقل",
         "PRICE": "price, rate, preis, precio, preco, prix, prezzo, fiyat, harga, cena, prijs, цена, 単価, "
         "价格, 单价, 价, سعر, قیمت, netpr",
+        "PER": "price unit, preiseinheit, price per quantity, peinh",
         "COST": "cost, freight, kosten, costo, custo, cout, maliyet, biaya, koszt, стоимость, コスト, 費, "
         "成本, تكلفة",
         "VALUE": "value, amount, total, wert, importe, valor, montant, importo, tutar, nilai, wartosc, "
@@ -185,7 +191,7 @@ MEANINGS: Final = _spread(
         "TIME": "time, zeit, dauer, plazo, prazo, tiempo, tempo, delai, sure, suresi, waktu, lama, czas, "
         "tijd, время, リードタイム, 周期, 提前期, مدة",
         "LEAD": "lead time, lieferzeit, wiederbeschaffung, temin, waktu tunggu, リードタイム, 交货周期, "
-        "提前期, مدة التوريد, plifz",
+        "提前期, مدة التوريد, plifz, aplfz",
         "PENALTY": "penalty, liquidated, ld, vertragsstrafe, ponale, penalizacion, penalidad, multa, "
         "penalite, penale, ceza, denda, kara, boete, штраф, пеня, 損害金, 违约金, غرامة",
         "CANCELLATION": "cancel, storno, cancelacion, annulation, annullamento, iptal, pembatalan, anulowan, "
@@ -213,6 +219,18 @@ MEANINGS: Final = _spread(
         "工作中心, 机器, 设备, مركز العمل, آلة, مشین, arbpl",
         "PARALLEL": "parallel, at the same time, simultaneous, number of machines, no of machines, "
         "number of capacities, anzahl, machines, maquinas, 台数",
+        "RECIPE": "bom, bill of material, bills of material, recipe, stuckliste, rezept, lista de materiales, "
+        "nomenclature, distinta base, recete, receita",
+        "RESERVED": "reserved, committed, allocated, reservation, reserviert, reservad, reserve, riservat, rezerve, "
+        "zarezerwowan, gereserveerd, зарезервир, резерв, 引当, 预留, محجوز",
+        # Columns that every export has and TRACER has no use for: knowing them keeps them out.
+        "OTHER": "other, external, site, route, routing, info record, "
+        "on order, to order, target, blocked, inspection, consignment, returns, returned, in transit, scrap, "
+        "rejected, created, creation, changed, change date, modified, last update, updated, released, release date, "
+        "ended, started, actual, posting date, entry date, type, indicator, billed, invoice, discount, tax, vat, "
+        "charges, color, colour, gesperrt, erstellt, geandert, rabatt, steuer, mwst, rechnung, bloquead, cread, "
+        "criad, descuento, desconto, impuesto, imposto, factura, fatura, bloque, cree le, remise, facture, sconto, "
+        "bloccat, creato, fattura, iva, indirim, kdv, diskon, pajak, rabat, podatek, korting, btw, скидка, ндс",
         "SHORT": "short, alias, searchterm, suchbegriff, kurzname, corto, apelido, fantasia, kisa, 略称, "
         "简称, sortl",
     }
@@ -233,26 +251,29 @@ FIELDS: Final = _spread(
         "parallel": "PARALLEL, AVAILABLE QUANTITY, AVAILABLE, QUANTITY",
         "work_center": "MACHINE CODE, MACHINE",
         "other_name": "SHORT NAME, SHORT",
-        "product": "PRODUCT CODE, PRODUCT, CODE",
+        "product": "PRODUCT CODE, PRODUCT, CODE, PRODUCT CODE ORDER",
         "product_name": "PRODUCT NAME, NAME",
         "component": "COMPONENT CODE, COMPONENT, COMPONENT PRODUCT CODE, COMPONENT PRODUCT",
         "component_name": "COMPONENT NAME, COMPONENT PRODUCT NAME",
-        "unit": "UNIT, UNIT BASE, UNIT PRODUCT, UNIT QUANTITY, UNIT STOCK, UNIT PRICE",
+        "unit": "UNIT, UNIT PRODUCT, UNIT QUANTITY, UNIT STOCK, PURCHASE UNIT, PURCHASE ORDER UNIT, SALE UNIT, "
+        "UNIT BASE, UNIT PRICE",
         "box_contains": "BOX QUANTITY, BOX, BOX UNIT",
         "pallet_contains": "PALLET QUANTITY, PALLET, PALLET UNIT",
-        "site": "SITE CODE, SITE, SITE DELIVERY",
+        "site": "SITE CODE, SITE, SITE DELIVERY, SHELF CODE, SHELF",
         "transfer_cost": "TRANSFER COST, TRANSFER COST UNIT, TRANSFER PRICE, TRANSFER UNIT, TRANSFER PRICE UNIT",
         "transfer_days": "TRANSFER DAYS, TRANSFER TIME, TRANSFER TIME DAYS",
         "lot": "LOT CODE, LOT",
         "stock.quantity": "STOCK QUANTITY, STOCK, QUANTITY, STOCK AVAILABLE, AVAILABLE QUANTITY, STOCK END",
         "quantity": "QUANTITY, ORDER QUANTITY, PURCHASE ORDER QUANTITY, SALE ORDER QUANTITY, PURCHASE QUANTITY, "
         "COMPONENT QUANTITY, PRODUCTION QUANTITY",
+        "recipes.quantity": "QUANTITY, COMPONENT QUANTITY, RECIPE QUANTITY, RECIPE COMPONENT QUANTITY",
         "received": "RECEIVED QUANTITY, RECEIVED",
         "delivered": "SHIPPED QUANTITY, SHIPPED",
         "safety_stock": "SAFETY STOCK, SAFETY, MINIMUM STOCK",
         "purchase_orders.number": "PURCHASE ORDER CODE, PURCHASE ORDER, ORDER CODE, ORDER, DELIVERY CODE",
         "sales_orders.number": "SALE ORDER CODE, SALE ORDER, ORDER CODE, ORDER",
         "production_orders.number": "PRODUCTION ORDER CODE, PRODUCTION ORDER, ORDER CODE, ORDER, PRODUCTION CODE",
+        "reservations.quantity": "RESERVED QUANTITY, RESERVED, QUANTITY",
         "reservations.number": "SALE ORDER CODE, SALE ORDER, ORDER CODE, ORDER",
         "line": "LINE CODE, LINE",
         "supplier": "SUPPLIER CODE, SUPPLIER",
@@ -262,8 +283,9 @@ FIELDS: Final = _spread(
         "arrives": "ARRIVAL DATE, EXPECTED ARRIVAL DATE, EXPECTED ARRIVAL, ARRIVAL, DELIVERY DATE, "
         "EXPECTED DELIVERY DATE, EXPECTED DATE, DUE DATE, DUE DELIVERY DATE, DUE, DATE",
         "promised": "ORIGINAL DATE, ORIGINAL ARRIVAL DATE, ORIGINAL DELIVERY DATE, DUE ARRIVAL DATE, "
-        "DUE ARRIVAL",
-        "due": "DUE DATE, DUE DELIVERY DATE, DELIVERY DATE, DUE DELIVERY, EXPECTED DELIVERY DATE, DUE, DATE",
+        "DUE ARRIVAL, ORIGINAL ARRIVAL, ORIGINAL DELIVERY, ORIGINAL, DUE DELIVERY DATE, DUE DATE",
+        "due": "DUE DATE, DUE DELIVERY DATE, DELIVERY DATE, DUE DELIVERY, EXPECTED DELIVERY DATE, DUE, DATE, "
+        "ARRIVAL DATE, EXPECTED ARRIVAL DATE, DISPATCH DATE, EXPECTED DISPATCH DATE, DISPATCH",
         "status": "STATUS, LINE STATUS, ORDER STATUS",
         "port": "PORT, PORT ARRIVAL, PORT CODE",
         "carrier": "CARRIER, CARRIER CODE, CARRIER NAME",
@@ -272,7 +294,7 @@ FIELDS: Final = _spread(
         "cancellation_fee": "CANCELLATION COST, CANCELLATION, CANCELLATION PENALTY",
         "currency": "CURRENCY, CURRENCY CODE",
         "penalty": "PENALTY DAYS, PENALTY, PENALTY DATE DAYS",
-        "price_for": "PRICE UNIT QUANTITY, PRICE QUANTITY, PRICE BASE",
+        "price_for": "PER, PER QUANTITY, PRICE UNIT QUANTITY, PRICE QUANTITY, PURCHASE PRICE QUANTITY, PRICE BASE",
         "lead_time": "LEAD, LEAD DAYS, LEAD TIME, LEAD TIME DAYS, DELIVERY TIME, DELIVERY DAYS, "
         "DELIVERY TIME DAYS, TIME DAYS, TIME",
         "available": "AVAILABLE QUANTITY, AVAILABLE",
@@ -280,9 +302,9 @@ FIELDS: Final = _spread(
         "MINIMUM PURCHASE ORDER QUANTITY",
         "sold_in": "MULTIPLE, MULTIPLE ORDER, MULTIPLE PURCHASE, MULTIPLE QUANTITY",
         "makes": "BASE QUANTITY, BASE",
-        "made": "MADE QUANTITY, MADE",
-        "starts": "START DATE, START, START PRODUCTION DATE",
-        "ends": "END DATE, END, END PRODUCTION DATE",
+        "made": "MADE QUANTITY, MADE, RECEIVED QUANTITY, RECEIVED",
+        "starts": "START DATE, START, EXPECTED START DATE, START PRODUCTION DATE",
+        "ends": "END DATE, END, EXPECTED END DATE, END PRODUCTION DATE",
         "days": "DAYS, PRODUCTION DAYS, PRODUCTION TIME, LEAD, LEAD DAYS, LEAD TIME",
         "cost": "PRODUCTION COST, PRODUCTION COST UNIT, COST UNIT, COST",
     }

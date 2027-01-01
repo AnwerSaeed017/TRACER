@@ -33,6 +33,14 @@ from tracer.shared.quantity import unit_of_measure
 SAMPLE: Final = 200  # lines looked at for a proposal
 MAX_WORDS: Final = 200
 UNLIKELY: Final = 0.2
+SUBJECT: Final = 0.2  # what it counts that the columns speak of sales, in a list of sales orders
+_SUBJECTS: Final = {
+    "purchase_orders": "PURCHASE",
+    "sales_orders": "SALE",
+    "production_orders": "PRODUCTION",
+    "reservations": "RESERVED",
+    "recipes": "RECIPE",
+}
 _NUMBERS: Final = {Reads.QUANTITY, Reads.MONEY, Reads.DAYS, Reads.COUNT}
 _UNIT_OF: Final = {folded(word): unit for unit, words in UNITS.items() for word in (unit, *words)}
 _STATUS_OF: Final = {
@@ -46,9 +54,15 @@ def unit_called(word: str) -> str | None:
     return _UNIT_OF.get(folded(word))
 
 
+# Where a word begins in "VendorNo", "OnOrder" and "BOMId".
+_JOINT: Final = re.compile(
+    r"(?<=[a-z]{2})(?=[A-Z])|(?<=[A-Z][a-z])(?=[A-Z][a-z])|(?<=[A-Z]{2})(?=[A-Z][a-z]{2}|Id\b|No\b)"
+)
+
+
 def _words(value: str) -> str:
-    """ "Vendor_No" and "VendorNo" -> "vendor no" """
-    apart = re.sub(r"(?<=[a-z]{2})(?=[A-Z])", " ", value)
+    """ "Vendor_No" and "VendorNo" -> "vendor no", "BOMId" -> "bom id" """
+    apart = re.sub(_JOINT, " ", value)
     return " ".join(w for p in re.split(r"[\W_]+", apart) if (w := folded(p)))
 
 
@@ -201,6 +215,10 @@ def propose(
         needed = [f.name for f in TABLES[key].fields if f.required]
         missing = sum(name not in matched for name in needed)
         value = sum(score for _, score in matched.values()) / len(columns) - missing / len(needed)
+        if about := [
+            m for c in columns for m in _SUBJECTS.values() if any(m in r for r in _readings(c))
+        ]:
+            value += SUBJECT * about.count(_SUBJECTS.get(key, "")) / len(about)
         if best is None or value > best[0]:
             best = value, key, {name: column for name, (column, _) in matched.items()}
     assert best is not None  # noqa: S101  # there is always a table
@@ -347,6 +365,13 @@ def recognised(line: str) -> int:
 
 
 @lru_cache(maxsize=4096)
+def _unread(column: str) -> int:
+    """Words that are in no list: of two names that say the same, the plainer one is meant."""
+    words = _words(column)
+    return len(_WORD.sub(" ", words).split())
+
+
+@lru_cache(maxsize=4096)
 def _readings(column: str) -> tuple[_Meaning, ...]:
     """What the name can mean. More than one, because "item" is a product or a line."""
     found = [_MEANINGS[word[0]] for word in _WORD.finditer(_words(column))]
@@ -369,13 +394,15 @@ def _likeness(
     readings = _readings(column)
     for reading in readings:
         for rank, wanted in enumerate(combinations):
-            if common := len(reading & wanted):
-                close = common / len(reading | wanted)
+            common = reading & wanted
+            if common - {"CODE"} or common == wanted:  # a number of something else says nothing
+                close = len(common) / len(reading | wanted)
                 score = max(score, close**2 * (1 - 0.03 * rank))
     if score < UNLIKELY:
         score = 0.0
     if len(readings) > 1:
         score *= 0.95  # "Item": if another column says "Product", this one is the line
+    score *= max(1 - 0.02 * _unread(column), 0.9)
     score += suggested
     if look.filled == 0:
         return score / 2

@@ -79,6 +79,7 @@ from tracer.modules.orchestration.adapters.persistence.store import (
 )
 from tracer.modules.orchestration.application.case_decisions import CaseDecisions
 from tracer.modules.orchestration.application.case_workflow import CaseServices, CaseWorkflow
+from tracer.modules.orchestration.application.example import WorkedExample
 from tracer.modules.orchestration.application.insights import Insights
 from tracer.modules.orchestration.application.onboarding import Onboarding
 from tracer.modules.orchestration.application.situation import SituationBuilder
@@ -141,6 +142,7 @@ class Container:
     memory: EpisodicMemory
     insights: Insights
     workflow: CaseWorkflow
+    example: WorkedExample
     decisions: CaseDecisions
     runs: SqlAlchemyRunStore
     analyses: SqlAlchemyAnalysisStore
@@ -307,6 +309,7 @@ def build_container(
         clock,
         daily_token_budget=settings.llm_daily_token_budget,
     )
+    planner = CpSatPlanner(settings.planner_time_limit_seconds)
     workflow = CaseWorkflow(
         CaseServices(
             cases=cases,
@@ -315,7 +318,7 @@ def build_container(
             ),
             evidence=evidence,
             memory=memory,
-            planner=CpSatPlanner(settings.planner_time_limit_seconds),
+            planner=planner,
             plans=plans,
             holds=holds,
             executor=executor,
@@ -384,6 +387,7 @@ def build_container(
         memory=memory,
         insights=Insights(memory, graph_explorer),
         workflow=workflow,
+        example=WorkedExample(planner, clock),
         decisions=CaseDecisions(workflow, cases, plans, executor, access, runs),
         runs=runs,
         analyses=analyses,

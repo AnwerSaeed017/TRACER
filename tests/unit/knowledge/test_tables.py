@@ -289,6 +289,34 @@ def test_a_price_for_a_thousand_and_one_for_a_box() -> None:
     }
 
 
+def test_what_a_purchase_is_worth_when_its_price_is_for_a_hundred() -> None:
+    found = read(
+        "purchase_orders",
+        ("number", "product", "quantity", "arrives", "price", "price_for", "currency"),
+        ("PO1", "A", "60", "4/1/2027", "250", "100", "EUR"),
+    )
+    assert facts(found, "CARRIES")["PO1", "A"]["value"] == {  # type: ignore[index]
+        "amount": "150",
+        "currency": "EUR",
+    }
+
+
+def test_a_list_as_an_erp_exports_it_with_columns_nobody_needs() -> None:
+    line = {
+        "CreationDate": "2026-10-01", "ExternalItemNumber": "X1", "ItemNumber": "A",
+        "LineNumber": "10", "OnOrderQuantity": "7", "OrderedSalesQuantity": "5",
+        "RequestedShippingDate": "2026-11-01", "ConfirmedReceiptDate": "2026-11-04",
+        "RouteId": "R1", "SalesOrderNumber": "S1", "SalesPrice": "9",
+        "ShippingWarehouseId": "W", "ShippingWarehouseLocationId": "B4",
+    }  # fmt: skip
+    found = propose(tuple(line), (tuple(line.values()),) * 2)
+    assert (found.table, found.mapping.columns) == ("sales_orders", {
+        "number": "SalesOrderNumber", "line": "LineNumber", "product": "ItemNumber",
+        "quantity": "OrderedSalesQuantity", "due": "ConfirmedReceiptDate",
+        "site": "ShippingWarehouseId",
+    })  # fmt: skip
+
+
 def test_every_problem_names_its_line_and_the_rest_is_used() -> None:
     columns = ("number", "product", "quantity", "due", "penalty")
     found = read(

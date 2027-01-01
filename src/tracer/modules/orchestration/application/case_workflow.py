@@ -667,11 +667,11 @@ def _recheck(
     situation: Situation, stored: Mapping[str, Any], limits: Limits
 ) -> tuple[Option, tuple[str, ...]]:
     """A stored option, derived again from today's data, with every reason not to use it now."""
-    strategy, plan = solution_from(stored)
+    strategy, plan = solution_from(stored, situation.network)
     scenarios = _scenarios(situation)
     option = assess(
         situation.network, situation.disruption, scenarios, strategy,
-        plan.flows, plan.expedited, plan.cancelled,
+        plan.flows, plan.expedited, plan.cancelled, plan.moves,
     )  # fmt: skip
     baseline = do_nothing(situation.network, situation.disruption, scenarios)
     problems = [plain(p) for p in check(option, baseline, limits)]

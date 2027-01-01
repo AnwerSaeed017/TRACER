@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import httpx2
 
-from tests.connectors.case import Connector, expect, full_case, run
+from tests.connectors.case import Connector, expect, exported, full_case, run
 from tests.deployment import Tracer, say
 from tracer.entrypoints.odoo.client import Odoo
 
@@ -89,7 +89,7 @@ async def company(odoo: Odoo) -> tuple[str, str, str]:
 
 
 async def factory(odoo: Odoo) -> tuple[str, str, str]:
-    """40 fans for an order on day 9, made on day 5 from 40 motors: four boxes of 12, day 4."""
+    """40 fans for an order on day 9, made on day 5 from 40 motors: six boxes of 12, day 4."""
     far, near = [
         (await odoo.rows("res.partner", [["name", "=", name]], "name"))[0]["id"]
         for name in ("Shenzhen Flow Systems", "Milano Pompe")
@@ -107,15 +107,16 @@ async def factory(odoo: Odoo) -> tuple[str, str, str]:
     )
     fan = await product(odoo, "Factory fan", FAN, [])
     [row] = await odoo.rows("product.product", [["id", "=", fan]], "product_tmpl_id")
+    bench = await new(odoo, "mrp.workcenter", {"name": "Bench"})
     await new(odoo, "mrp.bom", {
+        "operation_ids": [(0, 0, {
+            "name": "Assembly", "workcenter_id": bench, "time_mode": "manual",
+            "time_cycle_manual": 10,
+        })],
         "product_tmpl_id": row["product_tmpl_id"][0], "product_qty": 1, "produce_delay": 1,
         "bom_line_ids": [(0, 0, {"product_id": motor, "product_qty": 1})],
     })  # fmt: skip
-    bought = await confirmed(odoo, "purchase.order", {
-        "partner_id": far, "date_planned": day(4),
-        "order_line": [(0, 0, {"product_id": motor, "product_qty": 4, "product_uom": box,
-                               "date_planned": day(4)})],
-    })  # fmt: skip
+    bought = await six_boxes(odoo, 4)
     production = await confirmed(odoo, "mrp.production", {
         "product_id": fan, "product_qty": 40, "date_start": day(5),
     })  # fmt: skip
@@ -193,7 +194,66 @@ async def each_making(odoo: Odoo, connector: Connector, production: str, order: 
         and len(made["move_raw_ids"]) == 1,
         f"{name}: 5 more fans, with their motors",
     )
+    await odoo.call("mrp.production", "button_plan", [made["id"]])
+    [was] = await odoo.rows("mrp.production", [["name", "=", name]], "date_start")
+    later, starts_at = uuid4().hex, datetime.now(UTC).replace(microsecond=0) + timedelta(days=12)
+    await connector.ask(later, "reschedule_production", production=name,
+                        starts_at=starts_at.isoformat())  # fmt: skip
+    [now] = await odoo.rows("mrp.production", [["name", "=", name]], "date_start")
+    expect(now["date_start"] == f"{starts_at:%Y-%m-%d %H:%M:%S}", f"{name} begins later")
+    await connector.undo(later)
+    [now] = await odoo.rows("mrp.production", [["name", "=", name]], "date_start")
+    expect(now["date_start"] == was["date_start"], "and on its old day again")
     await connector.undo(key)
+    answer = await connector.ask(uuid4().hex, "reschedule_production", production=name,
+                                 starts_at=starts_at.isoformat())  # fmt: skip
+    expect(answer.status_code == 422, f"a cancelled one is refused: {answer.json()['detail']}")
+    await exported(connector, FAN, production)
+
+
+async def six_boxes(odoo: Odoo, arrives: int) -> str:
+    [motor] = await odoo.rows("product.product", [["default_code", "=", MOTOR]], "uom_po_id")
+    [far] = await odoo.rows("res.partner", [["name", "=", "Shenzhen Flow Systems"]], "name")
+    return await confirmed(odoo, "purchase.order", {
+        "partner_id": far["id"], "date_planned": day(arrives),
+        "order_line": [(0, 0, {"product_id": motor["id"], "product_qty": 6,
+                               "product_uom": motor["uom_po_id"][0],
+                               "date_planned": day(arrives)})],
+    })  # fmt: skip
+
+
+async def each_cancellation(odoo: Odoo, connector: Connector) -> None:
+    """Of six boxes: some, then something that is no box, then a purchase as a whole."""
+    bought = await six_boxes(odoo, 40)
+    cut = {"product": MOTOR, "unit": "EACH", "shipment": await receipt_of(odoo, bought)}
+    answer = await connector.ask(uuid4().hex, "cancel_purchase", **cut, quantity="24")
+    expect(answer.status_code == 200, f"two boxes called off: {answer.json()}")
+    expect(await boxes(odoo, bought) == (4, 48), "four are left, and 48 motors arrive")
+    documents = await odoo.rows("stock.picking", [["origin", "=", bought]], "name")
+    expect(len(documents) == 1, "on the one receipt there was")
+    for quantity in ("5", "60"):
+        answer = await connector.ask(uuid4().hex, "cancel_purchase", **cut, quantity=quantity)
+        expect(answer.status_code == 422, f"{quantity} refused: {answer.json()['detail']}")
+    expect(await boxes(odoo, bought) == (4, 48), "and nothing changed")
+    answer = await connector.ask(uuid4().hex, "cancel_purchase", shipment=cut["shipment"])
+    [purchase] = await odoo.rows("purchase.order", [["name", "=", bought]], "state")
+    expect(purchase["state"] == "cancel", f"{bought} called off as a whole: {answer.json()}")
+
+
+async def receipt_of(odoo: Odoo, purchase: str) -> str:
+    [receipt] = await odoo.rows("stock.picking", [["origin", "=", purchase]], "name")
+    return str(receipt["name"])
+
+
+async def boxes(odoo: Odoo, purchase: str) -> tuple[float, float]:
+    """On the purchase, and in pieces on its receipt."""
+    [line] = await odoo.rows(
+        "purchase.order.line", [["order_id.name", "=", purchase]], "product_qty"
+    )
+    moves = await odoo.rows(
+        "stock.move", [["purchase_line_id", "=", line["id"]], OPEN], "product_qty"
+    )
+    return line["product_qty"], sum(m["product_qty"] for m in moves)
 
 
 async def main(erp: httpx2.AsyncClient, connector: Connector, tracer: Tracer) -> None:
@@ -201,7 +261,7 @@ async def main(erp: httpx2.AsyncClient, connector: Connector, tracer: Tracer) ->
     names = list(await company(odoo))
     say(f"Odoo has receipt {names[0]} and orders {names[1]}, {names[2]}")
     await each_operation(odoo, connector, names)
-    documents = await full_case(tracer, connector, names[0], {"Transfer", "Buy"})
+    documents = await full_case(tracer, connector, names[0], {"Buy", "Cancel"})
     for name in documents:
         if not name.startswith("Task"):
             model = "purchase.order" if name[0] == "P" else "stock.picking"
@@ -211,19 +271,19 @@ async def main(erp: httpx2.AsyncClient, connector: Connector, tracer: Tracer) ->
     bought, production, order = await factory(odoo)
     say(f"Odoo has production {production} from the motors of {bought}, for {order}")
     await each_making(odoo, connector, production, order)
-    [receipt] = await odoo.rows("stock.picking", [["origin", "=", bought]], "name")
-    documents = await full_case(tracer, connector, receipt["name"], {"Buy", "Cancel"})
+    await each_cancellation(odoo, connector)
+    late = await receipt_of(odoo, bought)
+    documents = await full_case(tracer, connector, late, {"Buy", "Cancel"})
     [line] = await odoo.rows(
         "purchase.order.line",
-        [["order_id.name", "in", documents], ["order_id.state", "=", "purchase"]],
+        [["order_id.name", "in", documents], ["order_id.name", "!=", bought]],
         "product_qty", "product_uom", "price_unit",
     )  # fmt: skip
     expect(
         (line["product_qty"], line["product_uom"][1], line["price_unit"]) == (4, "Box of 12", 300),
         "four boxes were bought, at the price of a box",
     )
-    [old] = await odoo.rows("purchase.order", [["name", "=", bought]], "state")
-    expect(old["state"] == "cancel", f"{bought} is called off")
+    expect(await boxes(odoo, bought) == (2, 24), f"{bought} is left with the other two")
 
 
 if __name__ == "__main__":

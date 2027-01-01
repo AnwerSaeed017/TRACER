@@ -69,6 +69,10 @@ class ErpNext:
     async def update(self, doctype: str, name: str, values: Mapping[str, Any]) -> None:
         await self._call("PUT", f"/api/resource/{doctype}/{name}", values)
 
+    async def run(self, method: str, **values: Any) -> None:
+        """What a button of ERPNext does."""
+        await self._call("POST", f"/api/method/{method}", values)
+
     async def delete(self, doctype: str, name: str) -> None:
         await self._call("DELETE", f"/api/resource/{doctype}/{name}", None)
 

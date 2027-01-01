@@ -47,6 +47,7 @@ OPERATIONS: Final[Mapping[str, Operation]] = {
     "expedite_shipment": Operation(ActionKind.EXPEDITE_SHIPMENT, TargetSystem.ERP, False),
     "create_purchase_order": Operation(ActionKind.SWITCH_SUPPLIER, TargetSystem.ERP, False),
     "create_production_order": Operation(ActionKind.PRODUCE, TargetSystem.ERP, False),
+    "reschedule_production": Operation(ActionKind.RESCHEDULE_PRODUCTION, TargetSystem.ERP, True),
     "cancel_purchase": Operation(ActionKind.CANCEL_PURCHASE, TargetSystem.ERP, False),
     "notify_customer": Operation(ActionKind.NOTIFY_CUSTOMER, TargetSystem.ERP, False),
 }
@@ -63,6 +64,7 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
     labels |= {lot.id: lot.label for lot in network.lots}
     labels |= {o.supplier_id: o.label for o in network.offers}
     labels |= {p.id: p.label for p in network.productions}
+    starts = {p.id: p.starts_at for p in network.productions}
     found: list[PlannedAction] = []
 
     def to(consumer: str) -> dict[str, str]:
@@ -174,6 +176,19 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
                 + (rest if size > wanted_there else ""),
                 product, size, supplier=keys[supplier], **({"to_site": keys[site]} if site else {}),
             )  # fmt: skip
+        found += [
+            PlannedAction(
+                ActionKind.RESCHEDULE_PRODUCTION,
+                f"Start {labels[m.production_id]} on {m.starts_at:%d %b %Y} instead of "
+                f"{starts[m.production_id]:%d %b %Y}: something urgent needs its machine first",
+                parameters=(
+                    ("operation", "reschedule_production"),
+                    ("production", keys[m.production_id]),
+                    ("starts_at", m.starts_at.isoformat()),
+                ),
+            )
+            for m in sorted(option.moves)
+        ]
         for production, total in sorted(made.items()):
             p = new[production]
             goods(
@@ -181,6 +196,7 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
                 "Make {q}" + (f" in {sites[p.site_id].label}" if p.site_id else ""),
                 p.product_id, total, **({"to_site": keys[p.site_id]} if p.site_id else {}),
             )  # fmt: skip
+        whole = _cancelled_as_a_whole(option, situation)
         found += [
             PlannedAction(
                 OPERATIONS[operation].kind,
@@ -189,10 +205,17 @@ def actions_for(option: Option, situation: Situation) -> tuple[PlannedAction, ..
             )
             for operation, verb, which in (
                 ("expedite_shipment", "Expedite", option.expedited),
-                ("cancel_purchase", "Cancel the purchase that comes with", option.cancelled),
+                ("cancel_purchase", "Cancel the purchase that comes with", whole),
             )
             for s in sorted(which)
         ]
+        for cut in sorted(option.cancelled):
+            if cut.shipment_id not in whole:
+                goods(
+                    "cancel_purchase",
+                    f"Cancel {{q}} of the purchase that comes with {labels[cut.shipment_id]}",
+                    cut.product_id, cut.quantity, shipment=keys[cut.shipment_id],
+                )  # fmt: skip
     for late in option.likely.late_orders:
         when = f"{late.complete_at:%d %b %Y}" if late.complete_at else "not known yet"
         found.append(
@@ -233,12 +256,31 @@ def holds_for(option: Option, network: Network) -> list[Hold]:
     ]
     # Nobody else may count on what is going to be cancelled.
     holds += [
-        Hold(SourceKind.SHIPMENT.value, s.id, product, s.id, quantity)
-        for s in network.shipments
-        if s.id in option.cancelled
-        for product, quantity in s.carries.items()
+        Hold(SourceKind.SHIPMENT.value, c.shipment_id, c.product_id, c.shipment_id, c.quantity)
+        for c in sorted(option.cancelled)
+    ]
+    # Nor may another plan move what this one moved: also the part of it that is for nobody.
+    given: dict[str, Decimal] = defaultdict(Decimal)
+    for f in option.flows:
+        if f.source is SourceKind.PRODUCTION:
+            given[f.source_id] += f.quantity
+    later = {m.production_id for m in option.moves}
+    holds += [
+        Hold(SourceKind.PRODUCTION.value, p.id, p.product_id, p.id, rest)
+        for p in network.productions
+        if p.id in later and (rest := p.quantity - given[p.id]) > ZERO
     ]
     return holds
+
+
+def _cancelled_as_a_whole(option: Option, situation: Situation) -> set[str]:
+    """Purchases of which nothing is left, also nothing another plan counts on."""
+    cut = {(c.shipment_id, c.product_id): c.quantity for c in option.cancelled}
+    whole = {shipment for shipment, _ in cut}
+    for (kind, source, product), quantity in situation.capacity.items():
+        if kind == SourceKind.SHIPMENT and quantity and cut.get((source, product)) != quantity:
+            whole.discard(source)
+    return whole
 
 
 def number_text(amount: Decimal) -> str:

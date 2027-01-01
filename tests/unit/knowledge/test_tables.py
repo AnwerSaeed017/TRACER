@@ -210,7 +210,10 @@ def test_what_has_arrived_already_is_not_expected_again() -> None:
         ("PO1", "A", "100", "40", "4/1/2027", "2.5", "PKR"),
         ("PO2", "A", "100", "100", "4/1/2027", "2.5", "PKR"),
     )
-    assert facts(found, "CARRIES") == {("PO1", "A"): {"quantity": {"amount": "60", "unit": "EACH"}}}
+    assert facts(found, "CARRIES") == {("PO1", "A"): {
+        "quantity": {"amount": "60", "unit": "EACH"},
+        "value": {"amount": "150", "currency": "PKR"},  # so ten of them can be cancelled
+    }}  # fmt: skip
     [order] = [e for e in found.entities if e.type_key == "SHIPMENT"]
     assert order.attributes["purchase_value"] == {"amount": "150", "currency": "PKR"}
 
@@ -342,3 +345,37 @@ def test_a_column_named_by_hand_tells_how_its_numbers_are_written() -> None:
     # Nothing in the values says it: a person is asked, as before.
     open_question = by_hand.settled(TABLES["stock"], file.columns, file.lines[:1])
     assert open_question.decimal is None
+
+
+def test_a_production_says_which_machine_it_needs() -> None:
+    planned = read(
+        "production_orders", ("number", "product", "quantity", "starts", "ends", "work_center"),
+        ("1", "FAN", "40", "2027-01-05", "2027-01-06", "PRESS"),
+        ("2", "FAN", "40", "2027-01-05", "2027-01-06", None),
+    )  # fmt: skip
+    assert facts(planned, "OCCUPIES") == {("1", "PRESS"): {}}
+    machines = read(
+        "work_centers", ("code", "name", "parallel"), ("PRESS", "Presse", "3"),
+        ("SAW", "Säge", "0"), ("OVEN", "Ofen", "1.5"),
+    )  # fmt: skip
+    [press] = machines.entities
+    assert (press.name, press.attributes) == ("Presse", {"parallel": 3})
+    assert [p.line for p in machines.problems] == [3, 4]
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        ("MO", "Item", "Qty", "Start date", "End date", "Work center"),
+        ("Auftrag", "Material", "Menge", "Starttermin", "Endtermin", "Arbeitsplatz"),
+        ("AUFNR", "MATNR", "MENGE", "GSTRP", "GLTRP", "ARBPL"),
+        ("Orden", "Artículo", "Cantidad", "Fecha inicio", "Fecha fin", "Puesto de trabajo"),
+    ],
+)
+def test_the_machine_is_recognised_in_a_production_list(columns: tuple[str, ...]) -> None:
+    line = ("1000123", "FAN-1", "40", "2027-01-05", "2027-01-06", "PRESS-2")
+    found = propose(columns, [line])
+    assert (found.table, found.mapping.columns.get("work_center")) == (
+        "production_orders",
+        columns[-1],
+    )

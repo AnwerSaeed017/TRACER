@@ -8,6 +8,7 @@
     manufacturing order still to finish      PRODUCTION_ORDER, its product and its components
     reserved quantity of its delivery        ALLOCATION, also of what a production takes
     bill of materials                        PRODUCT --MADE_FROM--> PRODUCT
+    work order, operation of a bill          --OCCUPIES--> WORK_CENTER, the one it needs longest
 
 Everything open is sent every time, and what is left out is over. Stock is sent as zero where
 nothing is left. What was finished in the last days is sent once more as finished. A product in a
@@ -22,7 +23,15 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
-from tracer.entrypoints.connector import ConnectorSettings, End, Export, Measure, Row, plain
+from tracer.entrypoints.connector import (
+    ConnectorSettings,
+    End,
+    Export,
+    Measure,
+    Row,
+    longest,
+    plain,
+)
 from tracer.entrypoints.odoo.client import Odoo
 from tracer.entrypoints.odoo.units import Units, units_of
 
@@ -65,10 +74,10 @@ async def export(odoo: Odoo, now: datetime, *, known: ConnectorSettings) -> Expo
     file = Export(SOURCE_SYSTEM, complete={
         "SHIPMENT": ("SENT_BY", "DESTINED_FOR", "CARRIES"),
         "CUSTOMER_ORDER": ("PLACED_BY", "FULFILLED_FROM", "REQUIRES"),
-        "PRODUCTION_ORDER": ("PRODUCES", "MADE_AT", "REQUIRES"),
+        "PRODUCTION_ORDER": ("PRODUCES", "MADE_AT", "REQUIRES", "OCCUPIES"),
         "ALLOCATION": ("ALLOCATES", "FOR_ORDER"),
         "SUPPLIER": ("SUPPLIES",),
-        "PRODUCT": ("MADE_FROM", "MADE_AT"),
+        "PRODUCT": ("MADE_FROM", "MADE_AT", "OCCUPIES"),
     })  # fmt: skip
 
     transfer: dict[str, Any] = {}
@@ -153,7 +162,7 @@ class _Run:
             [("picking_id", "in", [r["id"] for r in receipts]), ("state", "!=", "cancel")],
             "picking_id", "product_id", "product_qty", "purchase_line_id",
         )  # fmt: skip
-        values = await self._can_be_cancelled(moves)
+        values, lines = await self._can_be_cancelled(moves)
         over = {"done": "delivered", "cancel": "cancelled"}
         shipments = {}
         for r in receipts:
@@ -173,24 +182,30 @@ class _Run:
         for (receipt, number), quantity in goods.items():
             if (item := self.product(number)) and quantity > 0:
                 amount = self.measure(number).amount(quantity)
-                self.file.relation("CARRIES", shipments[receipt], item, quantity=amount)
+                self.file.relation(
+                    "CARRIES", shipments[receipt], item, quantity=amount,
+                    **lines.get((receipt, number), {}),
+                )  # fmt: skip
 
-    async def _can_be_cancelled(self, moves: Iterable[Row]) -> dict[int, dict[str, Any]]:
-        """Receipt -> what is saved and lost by calling off its purchase. Only where the receipt
-        is all of the purchase: Odoo cancels a purchase as a whole."""
+    async def _can_be_cancelled(
+        self, moves: Iterable[Row]
+    ) -> tuple[dict[int, dict[str, Any]], dict[tuple[int, int], dict[str, Any]]]:
+        """Receipt -> what is saved and lost by calling off its purchase, and of each product, so
+        that part of it can be called off. Only where the receipt is all of the purchase."""
         percent = self.known.cancellation_percent
         line_of = {m["purchase_line_id"][0]: m["picking_id"][0] for m in moves
                    if m["purchase_line_id"]}  # fmt: skip
         if percent is None or not line_of:
-            return {}
+            return {}, {}
         lines = await self.odoo.rows(
             "purchase.order.line", [("order_id.order_line", "in", list(line_of))],
-            "order_id", "price_subtotal", "qty_received", "currency_id",
+            "order_id", "price_subtotal", "qty_received", "currency_id", "product_id",
+            "product_uom",
         )  # fmt: skip
         purchases: dict[int, list[Row]] = defaultdict(list)
         for line in lines:
             purchases[line["order_id"][0]].append(line)
-        found = {}
+        found, parts = {}, {}
         for own in purchases.values():
             receipts = {line_of.get(line["id"], 0) for line in own}  # 0: not coming any more
             if len(receipts) == 1 and not any(line["qty_received"] for line in own):
@@ -201,7 +216,15 @@ class _Run:
                     "purchase_value": {"amount": f"{value:.2f}", **money},
                     "cancellation_fee": {"amount": f"{value * percent / 100:.2f}", **money},
                 }
-        return found
+                if len({line["product_id"][0] for line in own}) < len(own):
+                    continue  # which of two lines of one product would it be?
+                for line in own:
+                    if sold_in := self.units.measures.get(line["product_uom"][0]):
+                        parts[receipt, line["product_id"][0]] = {
+                            "value": {"amount": f"{line['price_subtotal']:.2f}", **money},
+                            "sold_in": sold_in.amount(1),
+                        }
+        return found, parts
 
     async def orders(self) -> None:
         moves = await self.odoo.rows(
@@ -276,6 +299,18 @@ class _Run:
         for m in moves:
             m["for"] = m["raw_material_production_id"][0]
         self._needs(moves, known)
+        for number, center in longest(
+            (w["production_id"][0], tuple(w["workcenter_id"]), w["duration_expected"])
+            for w in await self.odoo.rows(
+                "mrp.workorder", [("production_id", "in", list(known)), OPEN],
+                "production_id", "workcenter_id", "duration_expected",
+            )
+        ).items():  # fmt: skip
+            self._occupies(known[number][0], center)
+
+    def _occupies(self, what: End, center: tuple[int, str]) -> None:
+        there = self.file.entity("WORK_CENTER", f"WORKCENTER-{center[0]}", center[1])
+        self.file.relation("OCCUPIES", what, there)
 
     def _needs(self, moves: Iterable[Row], known: dict[int, tuple[End, int | None]]) -> None:
         """What an order or a production still needs, and what is reserved for it already."""
@@ -319,6 +354,13 @@ class _Run:
             "bom_product_template_attribute_value_ids",
         ):  # fmt: skip
             lines[line["bom_id"][0]].append(line)
+        centers = longest(
+            (o["bom_id"][0], tuple(o["workcenter_id"]), o["time_cycle"])
+            for o in await self.odoo.rows(
+                "mrp.routing.workcenter", [("bom_id", "in", list(lines))],
+                "bom_id", "workcenter_id", "time_cycle",
+            )
+        )  # fmt: skip
         variants_of: dict[int, list[int]] = defaultdict(list)
         for number, variant in self.variants.items():
             variants_of[variant["product_tmpl_id"][0]].append(number)
@@ -334,6 +376,8 @@ class _Run:
                 if number in seen or (item := self.product(number)) is None:
                     continue
                 seen.add(number)
+                if bom["id"] in centers:
+                    self._occupies(item, centers[bom["id"]])
                 for part in parts:
                     component = self.product(part["product_id"][0])
                     measure = measures.get(part["product_uom_id"][0])

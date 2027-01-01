@@ -8,6 +8,7 @@
     Work Order still to finish               PRODUCTION_ORDER, its product and its components
     Stock Reservation Entry                  ALLOCATION
     BOM (the default one)                    PRODUCT --MADE_FROM--> PRODUCT
+    operation of a Work Order or a BOM       --OCCUPIES--> WORK_CENTER, the one it needs longest
 
 A warehouse in ERPNext can be a shelf or a building. For plans each one is a place of its own,
 unless ``SAME_PLACE`` says that it belongs to another one: goods inside a place need no transfer.
@@ -27,7 +28,15 @@ from zoneinfo import ZoneInfo
 
 from pydantic import Field
 
-from tracer.entrypoints.connector import ConnectorSettings, End, Export, Measure, Row, plain
+from tracer.entrypoints.connector import (
+    ConnectorSettings,
+    End,
+    Export,
+    Measure,
+    Row,
+    longest,
+    plain,
+)
 from tracer.entrypoints.erpnext.client import SUBMITTED, ErpNext
 from tracer.modules.knowledge.domain.tables.mapping import unit_called
 
@@ -83,10 +92,10 @@ async def export(erpnext: ErpNext, now: datetime, *, known: ErpNextSettings) -> 
     file = Export(SOURCE_SYSTEM, complete={
         "SHIPMENT": ("SENT_BY", "DESTINED_FOR", "CARRIES"),
         "CUSTOMER_ORDER": ("PLACED_BY", "FULFILLED_FROM", "REQUIRES"),
-        "PRODUCTION_ORDER": ("PRODUCES", "MADE_AT", "REQUIRES"),
+        "PRODUCTION_ORDER": ("PRODUCES", "MADE_AT", "REQUIRES", "OCCUPIES"),
         "ALLOCATION": ("ALLOCATES", "FOR_ORDER"),
         "SUPPLIER": ("SUPPLIES",),
-        "PRODUCT": ("MADE_FROM", "MADE_AT"),
+        "PRODUCT": ("MADE_FROM", "MADE_AT", "OCCUPIES"),
     })  # fmt: skip
     zone = await erpnext.setting("System Settings", "time_zone")
     company = ["company", "=", known.erpnext_company]
@@ -185,7 +194,7 @@ class _Run:
         heads, lines = await self._lines(
             "Purchase Order",
             ("qty", "received_qty", "conversion_factor", "schedule_date",
-             "expected_delivery_date", "warehouse", "net_amount"),
+             "expected_delivery_date", "warehouse", "net_amount", "uom"),
             "supplier", "schedule_date",
             "currency", "per_received", "per_billed",
         )  # fmt: skip
@@ -204,15 +213,18 @@ class _Run:
                     status="planned",
                     planned_arrival=self.moment(day),
                     expected_arrival=self.moment(max(changed, default=day)),
-                    **(self._called_off(head, some) if whole else {}),
+                    **(called_off := self._called_off(head, some) if whole else {}),
                 )  # fmt: skip
                 self.file.relation("SENT_BY", shipment, self.supplier(head["supplier"]))
                 if warehouse in self.sites:
                     self.file.relation("DESTINED_FOR", shipment, self.sites[warehouse])
-                self._goods("CARRIES", shipment, some, "received_qty")
+                self._goods(
+                    "CARRIES", shipment, some, "received_qty",
+                    self._parts(head, some) if called_off else {},
+                )  # fmt: skip
 
     def _called_off(self, head: Row, lines: Iterable[Row]) -> dict[str, Any]:
-        """ERPNext cancels a purchase as a whole, and only before anything came or was billed."""
+        """Only before anything came or was billed."""
         percent = self.known.cancellation_percent
         if percent is None or head["per_received"] or head["per_billed"]:
             return {}
@@ -222,6 +234,18 @@ class _Run:
             "purchase_value": {"amount": f"{value:.2f}", **money},
             "cancellation_fee": {"amount": f"{value * percent / 100:.2f}", **money},
         }
+
+    def _parts(self, head: Row, lines: list[Row]) -> dict[str, dict[str, Any]]:
+        """What each product cost and is sold in, so that part of a purchase can be called off."""
+        if len({line["item_code"] for line in lines}) < len(lines):
+            return {}  # which of two lines of one product would it be?
+        found = {}
+        for line in lines:
+            item = self.items.get(line["item_code"])
+            if item and (sold_in := item.counted_in(line["uom"])):
+                value = {"amount": f"{line['net_amount']:.2f}", "currency": head["currency"]}
+                found[line["item_code"]] = {"value": value, "sold_in": sold_in.amount(1)}
+        return found
 
     async def sales(self) -> set[str]:
         heads, lines = await self._lines(
@@ -250,14 +274,19 @@ class _Run:
             self._goods("REQUIRES", order, open_, "delivered_qty")
         return orders
 
-    def _goods(self, relation: str, owner: End, lines: Iterable[Row], less: str) -> None:
+    def _goods(
+        self, relation: str, owner: End, lines: Iterable[Row], less: str,
+        more: Mapping[str, dict[str, Any]] | None = None,
+    ) -> None:  # fmt: skip
         left: dict[str, float] = defaultdict(float)
         for line in lines:
             left[line["item_code"]] += (line["qty"] - line[less]) * line["conversion_factor"]
         for code, quantity in left.items():
             if item := self.product(code):
                 amount = self.items[code].measure.amount(quantity)
-                self.file.relation(relation, owner, item, quantity=amount)
+                self.file.relation(
+                    relation, owner, item, quantity=amount, **(more or {}).get(code, {})
+                )
 
     async def productions(self) -> None:
         heads, lines = await self._lines(
@@ -267,6 +296,7 @@ class _Run:
             "source_warehouse",
         )  # fmt: skip
         parts = {n: list(own) for n, own in groupby(lines, key=lambda e: e["parent"])}
+        made: dict[str, End] = {}
         for number, head in heads.items():
             item = self.product(head["production_item"])
             if item is None:
@@ -288,6 +318,28 @@ class _Run:
                 if needed > 0 and (component := self.product(part["item_code"])):
                     amount = self.items[part["item_code"]].measure.amount(needed)
                     self.file.relation("REQUIRES", order, component, quantity=amount)
+            made[number] = order
+        await self._occupied("Work Order", made)
+
+    async def _occupied(self, doctype: str, by: Mapping[str, End]) -> None:
+        operations = await self.erpnext.rows(
+            f"{doctype} Operation", [["parent", "in", list(by)]],
+            "parent", "workstation", "time_in_mins", of=doctype,
+        )  # fmt: skip
+        found = longest(
+            (o["parent"], o["workstation"], o["time_in_mins"])
+            for o in operations
+            if o["workstation"]
+        )
+        lanes = {
+            w["name"]: w["production_capacity"]
+            for w in await self.erpnext.rows("Workstation", [], "production_capacity")
+        } if found else {}  # fmt: skip
+        for name, station in found.items():
+            there = self.file.entity(
+                "WORK_CENTER", station, station, parallel=max(1, lanes.get(station) or 1)
+            )
+            self.file.relation("OCCUPIES", by[name], there)
 
     async def reservations(self, sales: set[str]) -> dict[tuple[str, str], float]:
         """Returns what is reserved for anything else: not for TRACER to give away."""
@@ -330,9 +382,11 @@ class _Run:
             parts[part["parent"]].append(part)
         fg = await self.erpnext.setting("Manufacturing Settings", "default_fg_warehouse")
         site = self.sites.get(fg or "") or next(iter(self.sites.values()), None)
+        occupying: dict[str, End] = {}
         for bom in boms:
             if (made := self.product(bom["item"])) is None:
                 continue
+            occupying[bom["name"]] = made
             item = self.items[bom["item"]]
             for part in parts[bom["name"]]:
                 if component := self.product(part["item_code"]):
@@ -350,6 +404,7 @@ class _Run:
                         self.known.assumed_production
                     ),
                 )  # fmt: skip
+        await self._occupied("BOM", occupying)
 
     async def stock(self, reserved: Mapping[tuple[str, str], float]) -> None:
         there: dict[tuple[str, str], float] = defaultdict(float)

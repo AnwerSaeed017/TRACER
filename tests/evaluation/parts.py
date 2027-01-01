@@ -10,8 +10,10 @@ import json
 import random
 import statistics
 import time
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -30,17 +32,27 @@ from tests.integration.conftest import (  # noqa: F401  # a new, empty company
     sessions,
     test_database_url,
 )
+from tests.networks import network, offer, order, production, shipment, usd
 from tests.support import T0
 from tests.world import World
 from tracer.modules.knowledge.application.entity_resolver import Certainty, Mention
 from tracer.modules.knowledge.application.graph_explorer import Direction, Walk
 from tracer.modules.knowledge.application.master_data import EntityRow, RelationRow
 from tracer.modules.memory.domain.episode import Episode, recall
+from tracer.modules.reasoning.adapters.cp_sat_planner import CpSatPlanner
 from tracer.modules.reasoning.domain.abduction import Observation, diagnose
 from tracer.modules.reasoning.domain.causes import SIGNALS
 from tracer.modules.reasoning.domain.counterfactual import attribute
 from tracer.modules.reasoning.domain.deduction import evaluate, net
 from tracer.modules.reasoning.domain.induction import Experience, PatternStatus, find_patterns
+from tracer.modules.reasoning.domain.network import Disruption, Network, WorkCenter
+from tracer.modules.reasoning.domain.recovery import (
+    DEFAULT_SCENARIOS,
+    Limits,
+    assess,
+    do_nothing,
+    find_options,
+)
 from tracer.modules.retrieval.adapters.persistence.store import SqlAlchemyPassageStore
 from tracer.modules.retrieval.application.evidence_index import EvidenceIndex, Question
 from tracer.modules.retrieval.domain.context import (
@@ -341,10 +353,10 @@ def test_reasoning() -> None:
     result: dict[str, Any] = {}
     FOUND["reasoning"] = result
     for orders, shipments in ((40, 25), (400, 250)):
-        network, disruption = random_network(random.Random(5), orders, shipments)  # noqa: S311
+        world, disruption = random_network(random.Random(5), orders, shipments)  # noqa: S311
         for name, work in (
-            ("deduction", lambda n=network, d=disruption: evaluate(n, d, net(n, d))),
-            ("counterfactual", lambda n=network, d=disruption: attribute(n, d)),
+            ("deduction", lambda n=world, d=disruption: evaluate(n, d, net(n, d))),
+            ("counterfactual", lambda n=world, d=disruption: attribute(n, d)),
         ):
             taken = []
             for _ in range(5):
@@ -357,3 +369,76 @@ def test_reasoning() -> None:
     for _ in range(100):
         diagnose("shipment_delay", signals)
     result["abduction, 8 signals"] = {"median_ms": round((time.perf_counter() - started) * 10, 2)}
+
+
+def workshop(draw: random.Random, orders: int) -> tuple[Network, Disruption]:
+    """One production for each order, two each day on every line, and the lines are nearly full."""
+    lines, components = max(1, orders // 20), max(3, orders // 6)
+    made, wanted, day_of = [], [], [0] * lines
+    for i in range(orders):
+        line = i % lines
+        starts, day_of[line] = day_of[line] // 2 + 1, day_of[line] + 1
+        quantity, part = draw.randint(5, 30), f"part{draw.randrange(components)}"
+        made.append(
+            production(f"M{i}", f"product{i}", quantity, {part: quantity}, starts=starts, days=1,
+                       uses=f"line{line}")
+        )  # fmt: skip
+        wanted.append(
+            order(f"O{i}", {f"product{i}": quantity}, starts + 3, draw.choice([50, 100, 300, 900]))
+        )
+    names = {p for m in made for p in (m.product_id, *m.needs)}
+    needs = {p: sum(int(m.needs.get(p, 0)) for m in made) for p in names}
+    parts = [p for p in sorted(names) if p.startswith("part")]
+    world = network(
+        products={p: p for p in names}, units=dict.fromkeys(names, "EACH"),
+        shipments=tuple(
+            shipment(f"S-{p}", needs[p], 1, product=p, expedite_cost=usd(draw.randint(200, 3000)),
+                     expedite_days_saved=draw.randint(2, 8))
+            for p in parts
+        ),
+        orders=tuple(wanted), productions=tuple(made),
+        offers=tuple(offer("near", draw.randint(5, 25), 4, product=p) for p in parts),
+        work_centers=tuple(WorkCenter(id=f"line{i}", label=f"line{i}", lanes=2)
+                           for i in range(lines)),
+    )  # fmt: skip
+    late = draw.sample(parts, len(parts) // 3)
+    return world, Disruption({f"S-{p}": draw.randint(5, 15) for p in late})
+
+
+def test_machines() -> None:
+    """How a queue at the machines grows, and what a plan is worth that forgets about it."""
+    result: dict[str, Any] = {}
+    FOUND["machines"] = result
+    for orders in (40, 400, 4000):
+        world, late = workshop(random.Random(orders), orders)  # noqa: S311
+        with seconds(result, f"who gets what and when, {orders} productions"):
+            evaluate(world, late, net(world, late))
+    totals, taken, proven, rounds = Counter[str](), [], 0, 8
+    for i in range(rounds):
+        world, late = workshop(random.Random(i), 40)  # noqa: S311
+        started = time.perf_counter()
+        best = find_options(CpSatPlanner(), world, late, DEFAULT_SCENARIOS, Limits())[0]
+        taken.append(time.perf_counter() - started)
+        proven += best.proven_optimal
+        blind = replace(world, work_centers=(), bookings=())
+        guess = find_options(CpSatPlanner(), blind, late, DEFAULT_SCENARIOS, Limits())[0]
+        real = assess(
+            world, late, DEFAULT_SCENARIOS, guess.strategy, guess.flows, guess.expedited,
+            guess.cancelled, guess.moves,
+        )  # fmt: skip
+        idle = do_nothing(world, late, DEFAULT_SCENARIOS)
+        for name, option in (("nothing", idle), ("told", guess), ("blind", real), ("plan", best)):
+            totals[name] += int(option.expected_total.amount)
+    result["plans for 40 productions on 2 lines"] = {
+        "rounds": rounds,
+        "median_seconds": round(statistics.median(taken), 1),
+        "slowest_seconds": round(max(taken), 1),
+        "proven_best": proven,
+        "average_cost": {
+            "doing_nothing": totals["nothing"] // rounds,
+            "a_plan_that_forgets_the_machines_promises": totals["told"] // rounds,
+            "and_really_costs": totals["blind"] // rounds,
+            "planner": totals["plan"] // rounds,
+        },
+    }
+    assert totals["plan"] <= totals["nothing"]

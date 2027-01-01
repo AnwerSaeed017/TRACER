@@ -19,6 +19,7 @@ class Reads(StrEnum):
     QUANTITY = "quantity"
     MONEY = "money"
     DAYS = "days"
+    COUNT = "count"
     DATE = "date"
     UNIT = "unit"
     CURRENCY = "currency"
@@ -94,6 +95,14 @@ def _site(
     )
 
 
+_WORK_CENTER: Final = Field(
+    name="work_center",
+    label="Machine or line it runs on",
+    reads=Reads.CODE,
+    of="WORK_CENTER",
+    gives="what is late also waits until the machine is free; if it needs several: the busiest",
+    relation="OCCUPIES",
+)
 _CURRENCY: Final = Field(name="currency", label="Currency", reads=Reads.CURRENCY)
 _LINE: Final = Field(
     name="line", label="Line number", reads=Reads.CODE, gives="tells the parts of one order apart"
@@ -297,8 +306,9 @@ TABLES: Final[Mapping[str, Table]] = {
                 Field(name="status", label="Status", reads=Reads.STATUS,
                       choices={"planned": "not started", "started": "started, has its components",
                                "done": "finished", "cancelled": "cancelled"}),
+                _WORK_CENTER,
             ),
-            states={"PRODUCTION_ORDER": frozenset({"PRODUCES", "MADE_AT"})},
+            states={"PRODUCTION_ORDER": frozenset({"PRODUCES", "MADE_AT", "OCCUPIES"})},
             counted="PRODUCES",
             ages=True,
         ),
@@ -316,9 +326,23 @@ TABLES: Final[Mapping[str, Table]] = {
                 Field(name="cost", label="Cost per unit besides the components",
                       reads=Reads.MONEY),
                 _CURRENCY,
+                _WORK_CENTER,
             ),
-            states={"PRODUCT": frozenset({"MADE_AT"})},
+            states={"PRODUCT": frozenset({"MADE_AT", "OCCUPIES"})},
             counted="MADE_AT",
+        ),
+        Table(
+            key="work_centers",
+            label="Machines and lines",
+            gives="how many productions a group of machines can work on at the same time",
+            fields=(
+                Field(name="code", label="Machine or line", reads=Reads.CODE, required=True,
+                      of="WORK_CENTER"),
+                Field(name="name", label="Name", reads=Reads.TEXT),
+                Field(name="parallel", label="How many at the same time", reads=Reads.COUNT,
+                      required=True),
+            ),
+            states={"WORK_CENTER": frozenset()},
         ),
         Table(
             key="reservations",

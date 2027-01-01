@@ -4,7 +4,8 @@ Two kinds of action, and for both the key is an external id in Odoo's own databa
 
 * **Something new** (a purchase order, a transfer, a production, a task for a person): the document
   and the id are created in one transaction, so the id says whether it exists.
-* **A change** (reserved for an order, promised to it from a receipt, a purchase called off): first
+* **A change** (reserved for an order, promised to it from a receipt, a purchase called off, a
+  production begun later): first
   a note on the document says "S00023, pump: 6 → 10" and carries the id, then the quantity is
   brought to the number in the note. Doing that twice leads to the same number, so an interrupted
   action is finished by looking it up. The note is also what a person in the warehouse sees.
@@ -17,6 +18,7 @@ Quantities are in the unit of the product, as Odoo counts it.
 import asyncio
 import json
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any, Final
 
 from tracer.entrypoints.connector import RefusedError, Row
@@ -55,7 +57,9 @@ class Operations:
                 case "create_production_order":
                     await self._produce(key, payload)
                 case "cancel_purchase":
-                    await self._call_off(key, payload["shipment"])
+                    await self._call_off(key, payload)
+                case "reschedule_production":
+                    await self._begin_later(key, payload)
                 case "expedite_shipment":
                     receipt = await self._receipt(payload["shipment"])
                     await self._task(key, "stock.picking", receipt["id"], "Expedite this receipt")
@@ -83,6 +87,11 @@ class Operations:
                 await self._odoo.call(model, "action_cancel", [number])
                 return True
             note = await self._note(number) if model == "mail.message" else {}
+            if "begins" in note:
+                if await self._odoo.created(key + UNDO) is None:
+                    await self._note_begin(key + UNDO, note["move"], note["begins"], note["was"])
+                await self._find(key)
+                return True
             if "to" not in note:
                 raise RefusedError("this has to be undone by a person in Odoo")
             if await self._odoo.created(key + UNDO) is None:
@@ -217,8 +226,10 @@ class Operations:
             f"{moves[0]['product_id'][1]} reserved {what} for {who}: {before:g}{ARROW}{after:g}",
         )
 
-    async def _call_off(self, key: str, receipt: str) -> None:
-        """Only a purchase that is this receipt and nothing else."""
+    async def _call_off(self, key: str, payload: Mapping[str, str]) -> None:
+        """All of a purchase, or some of one product. Only a purchase that is this receipt and
+        nothing else."""
+        receipt = payload["shipment"]
         found = await self._one(
             "stock.picking", receipt, "purchase_id", "origin", more=[OPEN]
         )  # fmt: skip
@@ -232,13 +243,92 @@ class Operations:
         )
         if others:
             raise RefusedError(f"{name} also brings {others[0]['name']}; call it off by hand")
-        await self._say(key, "purchase.order", number, {"cancel": number},
-                        f"{name} is called off, its goods would come too late")  # fmt: skip
+        note, text = {"cancel": number}, f"{name} is called off, its goods would come too late"
+        if "product" in payload:
+            note, text = await self._part_of(number, payload)
+        await self._say(key, "purchase.order", number, note, text)
         try:
             await self._find(key)
         except OdooError:  # something was delivered in the meantime
             await self._forget(key)
+            if "line" in note:
+                await self._leave(note | {"leaves": note["was"]})
             raise
+
+    async def _part_of(self, purchase: int, payload: Mapping[str, str]) -> tuple[Row, str]:
+        product = await self._product(payload["product"])
+        lines = await self._odoo.rows(
+            "purchase.order.line",
+            [("order_id", "=", purchase), ("product_id", "=", product["id"])],
+            "product_qty", "qty_received", "product_uom",
+        )  # fmt: skip
+        what = product["display_name"]
+        if len(lines) != 1:
+            raise RefusedError(f"{what} is on {len(lines)} lines of this purchase; change it there")
+        [line], own = lines, product["uom_id"][0]
+        less = await self._own(product, payload["quantity"])
+        unit, name = line["product_uom"]
+        less = round((await units_of(self._odoo)).convert(less, own, unit), 6)
+        if unit != own and less != int(less):
+            raise RefusedError(f"{what} was bought by the {name}, {less:g} of them cannot be split")
+        leaves = line["product_qty"] - less
+        if leaves < line["qty_received"]:
+            raise RefusedError(f"only {line['product_qty']:g} {name} of {what} were ordered")
+        text = f"{what}: {line['product_qty']:g}{ARROW}{leaves:g} {name}, the rest comes too late"
+        return {"line": line["id"], "was": line["product_qty"], "leaves": leaves}, text
+
+    async def _leave(self, note: Row) -> str:
+        """That much of a line, first on what still has to arrive for it, then on the purchase: the
+        other way round, Odoo adds a return to the supplier for what is no longer wanted."""
+        [line] = await self._odoo.rows(
+            "purchase.order.line", [("id", "=", note["line"])],
+            "product_qty", "qty_received", "product_uom", "order_id",
+        )  # fmt: skip
+        moves = await self._odoo.rows(
+            "stock.move",
+            [("purchase_line_id", "=", line["id"]), ("picking_code", "=", "incoming"), OPEN],
+            "product_uom_qty", "product_uom",
+        )  # fmt: skip
+        units, ordered_in = await units_of(self._odoo), line["product_uom"][0]
+        coming = note["leaves"] - line["qty_received"]
+        for move in moves:
+            there, unit = move["product_uom_qty"], move["product_uom"][0]
+            most = round(units.convert(coming, ordered_in, unit), 6)
+            stays = most if move is moves[-1] else min(there, most)
+            if stays != there:
+                values = {"product_uom_qty": stays}
+                await self._odoo.call("stock.move", "write", [move["id"]], values)
+            coming -= units.convert(stays, unit, ordered_in)
+        if line["product_qty"] != note["leaves"]:
+            values = {"product_qty": note["leaves"]}
+            await self._odoo.call("purchase.order.line", "write", [line["id"]], values)
+        return str(line["order_id"][1])
+
+    async def _begin_later(self, key: str, payload: Mapping[str, str]) -> None:
+        found = await self._one("mrp.production", payload["production"], "state", "date_start")
+        if found["state"] != "confirmed":
+            raise RefusedError(f"{payload['production']} has started, or was never confirmed")
+        begins = f"{datetime.fromisoformat(payload['starts_at']).astimezone(UTC):%Y-%m-%d %H:%M:%S}"
+        await self._note_begin(key, found["id"], found["date_start"], begins)
+
+    async def _note_begin(self, key: str, number: int, was: str, begins: str) -> None:
+        """Odoo takes the work orders of a production that is moved off the calendar."""
+        planned = await self._odoo.rows(
+            "mrp.production", [("id", "=", number), ("is_planned", "=", True)], "name"
+        )
+        again = "; its work orders have to be planned again" if planned else ""
+        note = {"move": number, "was": was, "begins": begins}
+        text = f"begins {was}{ARROW}{begins} UTC, so that another one can use the machine{again}"
+        await self._say(key, "mrp.production", number, note, text)
+
+    async def _begin(self, note: Row) -> str:
+        [production] = await self._odoo.rows(
+            "mrp.production", [("id", "=", note["move"])], "name", "date_start"
+        )
+        if production["date_start"] != note["begins"]:
+            values = {"date_start": note["begins"]}
+            await self._odoo.call("mrp.production", "write", [note["move"]], values)
+        return str(production["name"])
 
     async def _forget(self, key: str) -> None:
         _, note = await self._odoo.created(key) or ("", 0)
@@ -328,6 +418,10 @@ class Operations:
         note = await self._note(undone[1] if undone else number)
         if "cancel" in note:
             return await self._cancelled(note["cancel"])
+        if "line" in note:
+            return await self._leave(note)
+        if "begins" in note:
+            return await self._begin(note)
         return await self._bring_to(note, note["to"])
 
     async def _own(self, product: Row, amount: str) -> float:

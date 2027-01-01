@@ -33,7 +33,7 @@ from tracer.shared.quantity import unit_of_measure
 SAMPLE: Final = 200  # lines looked at for a proposal
 MAX_WORDS: Final = 200
 UNLIKELY: Final = 0.2
-_NUMBERS: Final = {Reads.QUANTITY, Reads.MONEY, Reads.DAYS}
+_NUMBERS: Final = {Reads.QUANTITY, Reads.MONEY, Reads.DAYS, Reads.COUNT}
 _UNIT_OF: Final = {folded(word): unit for unit, words in UNITS.items() for word in (unit, *words)}
 _STATUS_OF: Final = {
     status: {folded(word) for word in (status, *words)} for status, words in STATUSES.items()
@@ -387,5 +387,6 @@ def _likeness(
         Reads.QUANTITY: look.numbers,
         Reads.MONEY: look.numbers,
         Reads.DAYS: look.numbers,
+        Reads.COUNT: look.numbers,
     }.get(f.reads, 1.0 if look.dates < 0.5 else 0.0)
     return score if fits >= 0.5 else score * fits

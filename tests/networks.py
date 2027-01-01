@@ -15,6 +15,7 @@ from tracer.modules.reasoning.domain.network import (
     Order,
     Production,
     Site,
+    WorkCenter,
 )
 from tracer.shared.money import Money
 
@@ -97,6 +98,7 @@ def network(**parts: Any) -> Network:
         "currency": "USD",
         "products": {PUMP: "Pump", "valve": "Valve", "set": "Pump set", "motor": "Motor"},
         "units": {PUMP: "EACH", "valve": "EACH", "set": "EACH", "motor": "EACH"},
+        "work_centers": (WorkCenter(id="line", label="Line"),),
         "sites": (
             Site(id="north", label="North"),
             Site(id="south", label="South", transfer_cost_per_unit=usd(2), transfer_days=1),

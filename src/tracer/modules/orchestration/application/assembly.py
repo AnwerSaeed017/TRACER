@@ -9,7 +9,7 @@ about its boxes and pallets. Without that they are a gap: two units are never ad
 
 import math
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, Decimal
@@ -23,6 +23,7 @@ from tracer.modules.knowledge.domain.identity import GraphNodeId
 from tracer.modules.knowledge.domain.nodes import GraphNode
 from tracer.modules.reasoning.domain.deduction import capacities
 from tracer.modules.reasoning.domain.network import (
+    Booking,
     Disruption,
     Flow,
     InboundShipment,
@@ -34,6 +35,7 @@ from tracer.modules.reasoning.domain.network import (
     Reservation,
     Site,
     SourceKind,
+    WorkCenter,
     making_order,
 )
 from tracer.modules.supply_chain.domain.disruption_case import DisruptionCase
@@ -132,8 +134,9 @@ class Assembly:
         as_of: datetime | None,
         *,
         all_found: bool,
+        queue: Subgraph | None = None,  # what else is made on the machines of ``graph``
     ) -> None:
-        self.all_found = all_found
+        self.all_found, self.queue = all_found, queue
         self.case, self.policy, self.policy_version = case, policy, policy_version
         self.named, self.hit, self.graph, self.held = named, hit, graph, held
         self.known, self.said_by = _joined(findings)
@@ -145,6 +148,9 @@ class Assembly:
         self.edges: dict[str, list[Assertion]] = defaultdict(list)
         for edge in sorted(graph.edges, key=lambda e: str(e.id)):
             self.edges[edge.relation_key].append(edge)
+        self.machine_of: dict[GraphNodeId, str] = {}
+        for edge in (*self.edges["OCCUPIES"], *(queue.edges if queue else ())):
+            self.machine_of.setdefault(edge.source_id, str(edge.target_id))
         self.recipes: dict[GraphNodeId, list[Assertion]] = defaultdict(list)
         for edge in self.edges["MADE_FROM"]:
             self.recipes[edge.source_id].append(edge)
@@ -167,6 +173,11 @@ class Assembly:
             orders=self._orders(),
             offers=self._offers(),
             productions=productions,
+            work_centers=tuple(
+                WorkCenter(id=str(n.id), label=label_of(n), lanes=n.properties.get("parallel", 1))
+                for n in self.graph.of_type("WORK_CENTER")
+            ),
+            bookings=self._bookings(productions),
             horizon_days=self.policy.horizon_days,
         )
         disruption = self._disruption(network)
@@ -270,10 +281,23 @@ class Assembly:
 
     def _shipments(self) -> tuple[InboundShipment, ...]:
         carries: dict[GraphNodeId, dict[str, Decimal]] = defaultdict(dict)
+        values: dict[GraphNodeId, dict[str, Money]] = defaultdict(dict)
+        packs: dict[GraphNodeId, dict[str, Decimal]] = defaultdict(dict)
+        unknown: set[GraphNodeId] = set()  # brings something nobody can count
         for e in self.edges["CARRIES"]:
-            quantity = self._quantity(e.properties["quantity"], e.target_id, e.source_id)
-            if quantity is not None:
-                carries[e.source_id][str(e.target_id)] = quantity
+            product, stated = str(e.target_id), e.properties["quantity"]
+            quantity = self._quantity(stated, e.target_id, e.source_id)
+            if quantity is None:
+                unknown.add(e.source_id)
+                continue
+            carries[e.source_id][product] = quantity
+            value = self._money(e.properties.get("value"), self._name(e.source_id))
+            if value is not None:
+                values[e.source_id][product] = value
+            # Bought in boxes: cancelled in boxes.
+            pack = e.properties.get("sold_in") or {"amount": "1", "unit": stated["unit"]}
+            one = self._quantity(pack, e.target_id, e.source_id)
+            packs[e.source_id][product] = one or quantity
         site_of = {e.source_id: e.target_id for e in self.edges["DESTINED_FOR"]}
         shipments = []
         for node in self.graph.of_type("SHIPMENT"):
@@ -296,8 +320,12 @@ class Assembly:
                     carries=carries[node.id],
                     expedite_cost=self._money(known.get("expedite_cost"), label_of(node)),
                     expedite_days_saved=known.get("expedite_days_saved", 0),
-                    cancel_fee=self._money(known.get("cancellation_fee"), label_of(node)),
+                    cancel_fee=None
+                    if node.id in unknown
+                    else self._money(known.get("cancellation_fee"), label_of(node)),
                     value=self._money(known.get("purchase_value"), label_of(node)),
+                    line_values=values[node.id],
+                    packs=packs[node.id],
                 )
             )
         return tuple(shipments)
@@ -438,11 +466,32 @@ class Assembly:
                     needs={} if started else {p: q for p, q in uses.items() if q},
                     starts_at=ends if started else begins,
                     takes=timedelta(0) if started else max(ends - begins, timedelta(0)),
+                    uses=None if started else self.machine_of.get(node.id),
                 )
             )
-        if found:
-            self.notes.assume("people and machines are free when the components have arrived")
+        if any(p.takes and p.uses is None for p in found):
+            self.notes.assume(
+                "people and machines are free when the components have arrived, where the data "
+                "names no work center"
+            )
         return found
+
+    def _bookings(self, here: Collection[Production]) -> tuple[Booking, ...]:
+        """What keeps the machines busy besides the productions of this network: those that have
+        begun already, and those of products nobody asks about here."""
+        ours = {p.id for p in here if p.uses is not None}
+        orders = list(self.graph.of_type("PRODUCTION_ORDER"))
+        orders += self.queue.of_type("PRODUCTION_ORDER") if self.queue else ()
+        found = {}
+        for node in orders:
+            known, machine = node.properties, self.machine_of.get(node.id)
+            start, finish = known.get("planned_start"), known.get("planned_finish")
+            if str(node.id) in ours or known.get("status") in OVER or not (start and finish):
+                continue
+            if machine is not None:
+                begins = self.now if known.get("status") == "started" else self._local(start)
+                found[node.id] = Booking(machine, begins, self._local(finish))
+        return tuple(found.values())
 
     def _recipe(self, product: GraphNodeId) -> list[tuple[str, Decimal | None, Decimal | None]]:
         """Each component, how much of it, and how much of the product that makes."""
@@ -502,6 +551,7 @@ class Assembly:
                     takes=days * DAY,
                     planned=False,
                     cost_per_unit=cost,
+                    uses=self.machine_of.get(product),
                 )
             )
         return found
@@ -519,7 +569,9 @@ class Assembly:
         while more := {
             h
             for h in self.held
-            if h not in broken and (h.source_id in gone or (h.order_id in gone & made))
+            if h not in broken
+            and h.order_id != h.source_id  # cancelled, not promised
+            and (h.source_id in gone or (h.order_id in gone & made))
         }:
             broken |= more
             gone |= {h.order_id for h in more if h.order_id in made}
@@ -705,9 +757,7 @@ class Assembly:
                 for lot in network.lots
             ),
             shipments=tuple(
-                replace(
-                    s, carries={p: left(("shipment", s.id, p), q) for p, q in s.carries.items()}
-                )
+                _less(s, {p: left(("shipment", s.id, p), q) for p, q in s.carries.items()})
                 for s in network.shipments
             ),
             offers=tuple(
@@ -732,13 +782,15 @@ class Assembly:
         """A planned production another plan gave components to starts when that plan says, and
         what it makes is given out there."""
         theirs = {h.order_id for h in kept} | {h.source_id for h in kept}
-        kept_here = []
+        kept_here, busy = [], list(network.bookings)
         for p in network.productions:
             if p.planned and p.id in theirs:
                 self.notes.assume(f"{p.label} belongs to another recovery plan and is left alone")
+                if p.uses is not None:
+                    busy.append(Booking(p.uses, p.starts_at, p.starts_at + p.takes))
             else:
                 kept_here.append(p)
-        return replace(network, productions=tuple(kept_here))
+        return replace(network, productions=tuple(kept_here), bookings=tuple(busy))
 
     def _arrived_since(self, kept: Sequence[Hold]) -> list[Hold]:
         """What a plan bought or started comes back from the ERP as a shipment or a production
@@ -821,6 +873,20 @@ class Assembly:
             )
             return None
         return amount if unit.integral else amount.quantize(QUANTITY_STEP)
+
+
+def _less(shipment: InboundShipment, left: Mapping[str, Decimal]) -> InboundShipment:
+    """What other plans count on, or have cancelled already, cannot be cancelled here."""
+    if left == shipment.carries:
+        return shipment
+    rest = {p: q for p, q in left.items() if q > ZERO}
+    values = {
+        p: shipment.worth(p, q)
+        for p, q in rest.items()
+        if p in shipment.line_values
+        and (q == shipment.carries[p] or not q % shipment.packs.get(p, Decimal(1)))
+    }
+    return replace(shipment, carries=rest, value=None, line_values=values)
 
 
 def _common_multiple(quantities: Sequence[Decimal]) -> Decimal:

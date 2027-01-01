@@ -40,7 +40,7 @@ ROWS: dict[str, list[dict[str, Any]]] = {
     ],
     "Purchase Order Item": [
         {"parent": "PO-1", "idx": 1, "item_code": "WIRE", "qty": 3, "net_amount": 9000.0,
-         "schedule_date": "2027-01-04", **_LINE, "conversion_factor": 100},
+         "schedule_date": "2027-01-04", **_LINE, "conversion_factor": 100, "uom": "Roll"},
         # One order, two dates: two shipments, and each answers to the number of the order.
         {"parent": "PO-2", "idx": 1, "item_code": "FAN", "qty": 5, "net_amount": 1.0,
          "schedule_date": "2027-01-04", **_LINE, "received_qty": 2},
@@ -74,6 +74,14 @@ ROWS: dict[str, list[dict[str, Any]]] = {
          "voucher_no": "SO-OF-ANOTHER-KIND", "reserved_qty": 2, "delivered_qty": 0},
     ],
     "BOM": [{"name": "BOM-1", "item": "FAN", "quantity": 4, "base_operating_cost": 100.0}],
+    "BOM Operation": [{"parent": "BOM-1", "workstation": "Press", "time_in_mins": 5.0}],
+    "Work Order Operation": [
+        {"parent": "WO-1", "workstation": "Saw", "time_in_mins": 9.0},
+        {"parent": "WO-1", "workstation": "Press", "time_in_mins": 50.0},
+        {"parent": "WO-1", "workstation": None, "time_in_mins": 99.0},
+    ],
+    "Workstation": [{"name": "Saw", "production_capacity": 1},
+                    {"name": "Press", "production_capacity": 2}],
     "BOM Item": [{"parent": "BOM-1", "item_code": "WIRE", "stock_qty": 8}],
     "Bin": [
         {"item_code": "FAN", "warehouse": "Stores - A", "actual_qty": 5},
@@ -124,7 +132,11 @@ async def test_the_export_says_what_erpnext_says() -> None:
         "purchase_value": {"amount": "9000.00", "currency": "PKR"},
         "cancellation_fee": {"amount": "900.00", "currency": "PKR"},
     }
-    assert links["CARRIES", "PO-1", "WIRE"]["quantity"] == {"amount": "300", "unit": "M"}
+    assert links["CARRIES", "PO-1", "WIRE"] == {  # whole rolls of it can be called off
+        "quantity": {"amount": "300", "unit": "M"},
+        "value": {"amount": "9000.00", "currency": "PKR"},
+        "sold_in": {"amount": "100", "unit": "M"},
+    }  # fmt: skip
     assert links["CARRIES", "PO-2/1", "FAN"]["quantity"]["amount"] == "3"
     assert file.entities["SHIPMENT", "PO-2/2"]["aliases"] == ["PO-2"]
     late = things["SHIPMENT", "PO-2/2"]
@@ -139,6 +151,9 @@ async def test_the_export_says_what_erpnext_says() -> None:
     assert links["LOT_OF", "FAN@Stores - A", "FAN"]["quantity"]["amount"] == "7"
     [taken] = [v for (kind, *_), v in links.items() if kind == "ALLOCATES"]
     assert taken["quantity"]["amount"] == "3"
+    assert ("OCCUPIES", "WO-1", "Press") in links  # the narrow one, where two run side by side
+    assert ("OCCUPIES", "FAN", "Press") in links
+    assert file.entities["WORK_CENTER", "Press"]["attributes"] == {"parallel": 2}
     assert links["MADE_FROM", "FAN", "WIRE"] == {
         "quantity": {"amount": "8", "unit": "M"}, "makes": {"amount": "4", "unit": "EACH"},
     }  # fmt: skip

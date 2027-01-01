@@ -38,6 +38,7 @@ class ActionKind(StrEnum):
     SWITCH_SUPPLIER = "switch_supplier"
     SPLIT_SHIPMENT = "split_shipment"
     PRODUCE = "produce"
+    RESCHEDULE_PRODUCTION = "reschedule_production"
     CANCEL_PURCHASE = "cancel_purchase"
     NOTIFY_CUSTOMER = "notify_customer"
 
@@ -76,6 +77,9 @@ class PlannedAction:
                 raise InvalidValueError(f"{self.kind} needs a product and a quantity")
             if not self.quantity.is_positive:
                 raise InvalidValueError(f"{self.kind} needs a positive quantity")
+        elif self.kind is ActionKind.CANCEL_PURCHASE and self.product_id is not None:
+            if self.quantity is None or not self.quantity.is_positive:  # of one product: how much
+                raise InvalidValueError(f"{self.kind} of one product needs a positive quantity")
         elif self.product_id is not None or self.quantity is not None:
             raise InvalidValueError(f"{self.kind} does not move goods; give no product or quantity")
 

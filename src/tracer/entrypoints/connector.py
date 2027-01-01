@@ -21,7 +21,8 @@ and says so on the case. Amounts of money are in the company's currency:
 import asyncio
 import hmac
 import logging
-from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from collections import Counter, defaultdict
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -91,6 +92,16 @@ class Measure:
 def plain(value: Decimal) -> str:
     """Six decimals at most: finer than any price list or scale."""
     return f"{value:.6f}".rstrip("0").rstrip(".")
+
+
+def longest[Owner, Place](
+    operations: Iterable[tuple[Owner, Place, float]],
+) -> dict[Owner, Place]:
+    """Of the places where something is worked on, the one that it occupies longest."""
+    times: dict[Owner, Counter[Place]] = defaultdict(Counter)
+    for owner, place, time in operations:
+        times[owner][place] += time or 0  # type: ignore[assignment]
+    return {owner: spent.most_common(1)[0][0] for owner, spent in times.items()}
 
 
 @dataclass

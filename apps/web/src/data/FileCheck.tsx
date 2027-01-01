@@ -57,7 +57,7 @@ export function FileCheck(props: Props) {
       setMapping(file.mapping);
     });
   const change = (part: Partial<Mapping>) => setMapping({ ...mapping, ...part });
-  const numbers = table.fields.some((f) => mapping.columns[f.name] && ["quantity", "money", "days"].includes(f.reads));
+  const numbers = table.fields.some((f) => mapping.columns[f.name] && ["quantity", "money", "days", "count"].includes(f.reads));
   const dates = table.fields.some((f) => mapping.columns[f.name] && f.reads === "date");
   const absent = table.fields.filter((f) => !mapping.columns[f.name]);
 

@@ -70,6 +70,7 @@ _TO_SUPPLY: Final = {
     "PRODUCES": IN,
     "MADE_FROM": OUT,
     "MADE_AT": OUT,
+    "OCCUPIES": OUT,
     "ALLOCATES": IN,
     "FOR_ORDER": OUT,
     "PLACED_BY": OUT,
@@ -140,6 +141,9 @@ class SituationBuilder:
             }
         in_scope = await self._scope(case, products)
         supply = await self._walk(case, in_scope, _TO_SUPPLY, 3)
+        # What else is made on the same machines: only its times count, not what it needs.
+        machines = {n.id for n in supply.of_type("WORK_CENTER")}
+        queue = await self._walk(case, machines, {"OCCUPIES": IN}, 1) if machines else None
         now = self._clock.now()
         as_of = _oldest(
             supply, imported, now, timedelta(hours=policy.policy.plan_valid_hours), notes
@@ -153,6 +157,7 @@ class SituationBuilder:
         return Assembly(
             case, policy.policy, policy.version, named, hit, supply, held, findings, notes,
             now, as_of, all_found=all(r.node is not None for r in found.values()),
+            queue=queue,
         ).build()  # fmt: skip
 
     async def resolve(

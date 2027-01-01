@@ -18,8 +18,10 @@ from typing import Final, NamedTuple, Protocol
 
 from tracer.modules.reasoning.domain.deduction import DAY, OrderOutcome, Outcome, evaluate, net
 from tracer.modules.reasoning.domain.network import (
+    Cut,
     Disruption,
     Flow,
+    Move,
     Network,
     SourceKind,
     arrival,
@@ -64,7 +66,8 @@ class Option:
     strategy: Strategy
     flows: tuple[Flow, ...]
     expedited: frozenset[str]
-    cancelled: frozenset[str]  # shipments: bought elsewhere instead
+    cancelled: frozenset[Cut]  # of purchases on their way: bought elsewhere instead
+    moves: frozenset[Move]  # planned productions that begin later
     outcomes: tuple[tuple[Scenario, Outcome], ...]
     proven_optimal: bool = True  # False: the solver's best answer when its time ran out
 
@@ -104,7 +107,8 @@ class Option:
 class Solution(NamedTuple):
     flows: tuple[Flow, ...]
     expedited: frozenset[str] = frozenset()
-    cancelled: frozenset[str] = frozenset()
+    cancelled: frozenset[Cut] = frozenset()
+    moves: frozenset[Move] = frozenset()
     proven_optimal: bool = True
 
 
@@ -135,7 +139,8 @@ def assess(
     strategy: Strategy,
     flows: Iterable[Flow],
     expedited: frozenset[str] = frozenset(),
-    cancelled: frozenset[str] = frozenset(),
+    cancelled: frozenset[Cut] = frozenset(),
+    moves: frozenset[Move] = frozenset(),
     *,
     proven_optimal: bool = True,
 ) -> Option:
@@ -146,8 +151,14 @@ def assess(
         flows=flows,
         expedited=expedited,
         cancelled=cancelled,
+        moves=moves,
         outcomes=tuple(
-            (s, evaluate(network, disruption.later(s.extra_days), flows, expedited, cancelled))
+            (
+                s,
+                evaluate(
+                    network, disruption.later(s.extra_days), flows, expedited, cancelled, moves
+                ),
+            )
             for s in scenarios
         ),
         proven_optimal=proven_optimal,
@@ -177,6 +188,7 @@ def decide_by(network: Network, disruption: Disruption, option: Option) -> datet
         for s in network.shipments
         if s.id in option.expedited
     ]
+    ready = {p.production_id: p.ready_at for p in option.likely.productions}
     served: dict[str, list[str]] = defaultdict(list)  # production -> who gets what it makes
     for flow in option.flows:
         if flow.source is SourceKind.PRODUCTION:
@@ -186,7 +198,11 @@ def decide_by(network: Network, disruption: Disruption, option: Option) -> datet
         if ends:
             needed[m.id] = min(ends) - m.takes
             if not m.planned:
+                if m.uses:  # its place on the machine is free now, nobody knows about later
+                    needed[m.id] = min(needed[m.id], ready[m.id] - m.takes)
                 times.append(needed[m.id])
+    planned = {p.id: p.starts_at for p in network.productions}
+    times += [planned[m.production_id] for m in option.moves]  # before it begins as planned
     for flow in set(option.flows) - set(net(network, disruption)):
         days = 0
         if flow.source in (SourceKind.SHIPMENT, SourceKind.PRODUCTION):
@@ -240,7 +256,7 @@ def find_options(
             continue
         option = assess(
             network, disruption, scenarios, strategy, solved.flows, solved.expedited,
-            solved.cancelled, proven_optimal=solved.proven_optimal,
+            solved.cancelled, solved.moves, proven_optimal=solved.proven_optimal,
         )  # fmt: skip
         if not check(option, baseline, limits):
             found.append(option)

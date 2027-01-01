@@ -6,6 +6,7 @@ changes (``finding_from``). Everything else is for people, never input to a deci
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -14,7 +15,15 @@ from tracer.modules.orchestration.application.assembly import Finding, Situation
 from tracer.modules.reasoning.domain.abduction import Diagnosis, Hypothesis, Observation
 from tracer.modules.reasoning.domain.counterfactual import Attribution
 from tracer.modules.reasoning.domain.deduction import Outcome, net
-from tracer.modules.reasoning.domain.network import NO_DISRUPTION, Disruption, Flow, SourceKind
+from tracer.modules.reasoning.domain.network import (
+    NO_DISRUPTION,
+    Cut,
+    Disruption,
+    Flow,
+    Move,
+    Network,
+    SourceKind,
+)
 from tracer.modules.reasoning.domain.recovery import (
     Limits,
     Option,
@@ -123,7 +132,10 @@ def option_view(
         ],
         "flows": _flows_view(option.flows),
         "expedited": sorted(option.expedited),
-        "cancelled": sorted(option.cancelled),
+        "cancelled": [
+            [c.shipment_id, c.product_id, number(c.quantity)] for c in sorted(option.cancelled)
+        ],
+        "moves": [[m.production_id, m.starts_at.isoformat()] for m in sorted(option.moves)],
     }
 
 
@@ -133,13 +145,25 @@ def _flows_view(flows: Sequence[Flow]) -> list[list[str]]:
     ]
 
 
-def solution_from(data: Mapping[str, Any]) -> tuple[Strategy, Solution]:
+def solution_from(data: Mapping[str, Any], network: Network) -> tuple[Strategy, Solution]:
     flows = tuple(
         Flow(order, product, SourceKind(kind), source, Decimal(quantity))
         for order, product, kind, source, quantity in data["flows"]
     )
+    carries = {s.id: s.carries for s in network.shipments}
+    cuts: set[Cut] = set()
+    for cancelled in data.get("cancelled", ()):
+        if isinstance(cancelled, str):  # stored when a purchase could only be cancelled whole
+            goods = carries.get(cancelled) or {"": Decimal(0)}
+            cuts |= {Cut(cancelled, product, quantity) for product, quantity in goods.items()}
+        else:
+            shipment, product, amount = cancelled
+            cuts.add(Cut(shipment, product, Decimal(amount)))
     return Strategy(data["strategy"]), Solution(
-        flows, frozenset(data["expedited"]), frozenset(data.get("cancelled", ()))
+        flows,
+        frozenset(data["expedited"]),
+        frozenset(cuts),
+        frozenset(Move(p, datetime.fromisoformat(at)) for p, at in data.get("moves", ())),
     )
 
 

@@ -133,6 +133,7 @@ class _Translator:
             "recipes": self._recipe,
             "production_orders": self._production,
             "capacity": self._capacity,
+            "work_centers": self._work_center,
             "reservations": self._reservation,
         }
         above: dict[str, Any] = {}
@@ -203,11 +204,12 @@ class _Translator:
         match f.reads:
             case Reads.QUANTITY | Reads.MONEY:
                 return number(cell, mapping.decimal)
-            case Reads.DAYS:
-                days = number(cell, mapping.decimal)
-                if days < 0 or days != days.to_integral_value():
-                    raise InvalidValueError(f"“{word}” is not a number of days")
-                return int(days)
+            case Reads.DAYS | Reads.COUNT:
+                whole = number(cell, mapping.decimal)
+                if whole < (f.reads is Reads.COUNT) or whole != whole.to_integral_value():
+                    what = "number of days" if f.reads is Reads.DAYS else "whole number from one"
+                    raise InvalidValueError(f"“{word}” is not a {what}")
+                return int(whole)
             case Reads.DATE:
                 read = moment(cell, mapping.dates)
                 if not isinstance(read, datetime):
@@ -366,7 +368,7 @@ class _Translator:
         self._link("DESTINED_FOR", shipment, self._mention("WAREHOUSE", head.get("site")))
         self._link("PASSES_THROUGH", shipment, self._mention("PORT", head.get("port")))
         self._link("TRANSPORTED_BY", shipment, self._mention("CARRIER", head.get("carrier")))
-        self._goods("CARRIES", shipment, lines)
+        self._goods("CARRIES", shipment, lines, values=None not in values)
 
     def _sale(self, order: End, lines: Sequence[Line]) -> None:
         head = lines[0]
@@ -381,14 +383,20 @@ class _Translator:
         self._link("FULFILLED_FROM", order, self._mention("WAREHOUSE", head.get("site")))
         self._goods("REQUIRES", order, lines)
 
-    def _goods(self, relation: str, owner: End, lines: Sequence[Line]) -> None:
-        """A product on two lines in different units stays apart only as a problem of its own."""
+    def _goods(
+        self, relation: str, owner: End, lines: Sequence[Line], *, values: bool = False
+    ) -> None:
+        """A product on two lines in different units stays apart only as a problem of its own.
+        ``values``: what the goods cost is known for every line, so part of it can be cancelled."""
         wanted: dict[End, Quantity] = {}
+        cost: dict[End, Decimal] = defaultdict(Decimal)
         for line in lines:
             product, more = self._product(line), line["left"]
             wanted[product] = wanted[product] + more if product in wanted else more
+            cost[product] += line["value"] if values else 0
         for product, quantity in wanted.items():
-            self._link(relation, owner, product, quantity=_quantity(quantity))
+            value = _money(cost[product], lines[0]["currency"]) if values else None
+            self._link(relation, owner, product, quantity=_quantity(quantity), value=value)
 
     def _price(self, line: Line) -> None:
         product = self._product(line)
@@ -433,10 +441,16 @@ class _Translator:
         )  # fmt: skip
         self._link("PRODUCES", production, self._product(line), quantity=_quantity(quantity))
         self._link("MADE_AT", production, self._mention("WAREHOUSE", line.get("site")))
+        self._link("OCCUPIES", production, self._mention("WORK_CENTER", line.get("work_center")))
+
+    def _work_center(self, line: Line) -> None:
+        self._thing("WORK_CENTER", line["code"], line.get("name"), parallel=line["parallel"])
 
     def _capacity(self, line: Line) -> None:
+        product = self._product(line)
+        self._link("OCCUPIES", product, self._mention("WORK_CENTER", line.get("work_center")))
         self._link(
-            "MADE_AT", self._product(line), self._mention("WAREHOUSE", line["site"]),
+            "MADE_AT", product, self._mention("WAREHOUSE", line["site"]),
             days=line["days"],
             cost_per_unit=self._money(line, "cost"),
             available_quantity=_quantity(self._amount(line, "available")),

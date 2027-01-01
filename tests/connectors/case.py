@@ -40,6 +40,14 @@ class Connector:
             (await self.client.post(f"/operations/{key}/reversal")).raise_for_status()
 
 
+async def exported(connector: Connector, product: str, production: str) -> None:
+    """What is made knows the machine it needs, and so does what is planned."""
+    parts = (await connector.client.get("/export")).raise_for_status().json()
+    links = [r for part in parts for r in part["relations"] if r["type"] == "OCCUPIES"]
+    found = {(r["from"]["key"], r["to"]["key"]) for r in links}
+    expect({product, production} <= {key for key, _ in found}, f"machines are known: {found}")
+
+
 async def full_case(
     tracer: Tracer, connector: Connector, late: str, expected: set[str]
 ) -> list[str]:

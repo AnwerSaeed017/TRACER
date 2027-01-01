@@ -3,8 +3,9 @@
 ``net`` predicts who gets what if nobody intervenes: reservations are honoured, then free stock
 at the site that needs it and inbound shipments serve whoever needs them first. Products that are
 made here come after their components, so a late component makes the product late, and that the
-order. Sorting, then every supply is passed once per site: O(n log n) for a product with n orders
-and supplies, and for the whole network.
+order. A production that is late also has to wait until its machine is free. Sorting, then every
+supply is passed once per site: O(n log n) for a product with n orders and supplies, and for the
+whole network.
 
 ``evaluate`` derives the consequences of *any* set of flows (lateness, penalties, cost) and every
 rule they break. It never trusts where the flows came from: the optimiser's plan is accepted only
@@ -17,12 +18,16 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_FLOOR, Decimal
+from heapq import heappop, heappush
 from typing import Final
 
+from tracer.modules.reasoning.domain.machines import Machines, moved
 from tracer.modules.reasoning.domain.network import (
     Consumer,
+    Cut,
     Disruption,
     Flow,
+    Move,
     Network,
     Order,
     Production,
@@ -171,9 +176,9 @@ def net(network: Network, disruption: Disruption) -> tuple[Flow, ...]:
     for production in planned:
         makers[production.product_id].append(production)
 
-    for product in [*(p for p in waiting if p not in makers), *makers]:  # components first
+    def give_out(product: str) -> None:
+        """Once it is known when all of it will be there."""
         for m in makers.get(product, ()):
-            ready[m.id] = max([m.starts_at, network.now, *got[m.id]]) + m.takes
             left[SourceKind.PRODUCTION, m.id, product] = _makeable(network, m, need)
             supplies[product].append((ready[m.id], SourceKind.PRODUCTION, m.id, m.site_id))
         for flow in from_production[product]:
@@ -194,6 +199,35 @@ def net(network: Network, disruption: Disruption) -> tuple[Flow, ...]:
                 take(i, product, kind, source, need[i, product], at)
                 if left[kind, source, product] <= ZERO:
                     queue.popleft()  # empty for everybody after this one too
+
+    for product in waiting:
+        if product not in makers:
+            give_out(product)
+    # Components first; and of all that have theirs, whoever has them first gets its machine first.
+    machines, unmade = Machines(network), {p: len(ms) for p, ms in makers.items()}
+    missing = {m.id: sum(c in makers for c in m.needs) for m in planned}
+    users: dict[str, list[Production]] = defaultdict(list)
+    for m in planned:
+        for component in m.needs:
+            users[component].append(m)
+    can_start: list[tuple[datetime, datetime, str, Production]] = []
+
+    def queue_up(m: Production) -> None:
+        heappush(can_start, (max([m.starts_at, network.now, *got[m.id]]), m.starts_at, m.id, m))
+
+    for m in planned:
+        if not missing[m.id]:
+            queue_up(m)
+    while can_start:
+        *_, m = heappop(can_start)
+        ready[m.id] = machines.place(m, got[m.id]).ready
+        unmade[m.product_id] -= 1
+        if not unmade[m.product_id]:
+            give_out(m.product_id)
+            for user in users[m.product_id]:
+                missing[user.id] -= 1
+                if not missing[user.id]:
+                    queue_up(user)
     return tuple(flows)
 
 
@@ -214,9 +248,11 @@ def evaluate(
     disruption: Disruption,
     flows: Iterable[Flow],
     expedited: frozenset[str] = frozenset(),
-    cancelled: frozenset[str] = frozenset(),
+    cancelled: frozenset[Cut] = frozenset(),
+    moves: frozenset[Move] = frozenset(),
 ) -> Outcome:
     flows = tuple(flows)
+    network, violations = moved(network, moves)
     consumers = network.consumers
     lots = {lot.id: lot for lot in network.lots}
     sites = {s.id: s for s in network.sites}
@@ -227,7 +263,7 @@ def evaluate(
     labels |= {s.id: s.label for s in network.shipments}
     labels |= {o.supplier_id: o.label for o in network.offers}
     labels |= {p.id: p.label for p in network.productions}
-    violations: list[str] = []
+    products = network.products
 
     def label(source_id: str) -> str:
         return labels.get(source_id, "a source that is no longer available")
@@ -308,8 +344,6 @@ def evaluate(
                 violations.append(f"DESTINATION: {source.label} does not go to {order.label}")
             if isinstance(source, Production):
                 continue  # when it is ready is known only after its components: below
-            if source.id in cancelled:
-                violations.append(f"CANCELLED: {order.label} counts on {source.label}")
             at = arrival(network, disruption, source, expedited=source.id in expedited)
             why = f"{source.label} arrives {at:%d %b}"
         arrives[flow.order_id].append((at, why))
@@ -328,16 +362,39 @@ def evaluate(
             )
 
     replaced: dict[str, Decimal] = defaultdict(lambda: ZERO)
-    for shipment_id in sorted(cancelled):
+    cuts: dict[str, dict[str, Decimal]] = defaultdict(dict)
+    for cut in sorted(cancelled):
+        cuts[cut.shipment_id][cut.product_id] = cut.quantity
+    for shipment_id, lost in cuts.items():
         shipment = shipments.get(shipment_id)
-        if shipment is None or shipment.cancel_fee is None or shipment.value is None:
+        if shipment is None or shipment.cancel_fee is None or not shipment.can_be_cancelled:
             violations.append(f"CANCEL_POSSIBLE: {label(shipment_id)} cannot be cancelled")
             continue
-        spend, saved = spend + shipment.cancel_fee, saved + shipment.value
-        for product, quantity in shipment.carries.items():
+        wrong = [f"{q} of {products.get(p, p)}" for p, q in lost.items()
+                 if not shipment.can_lose(p, q)]  # fmt: skip
+        if not shipment.in_parts:
+            wrong += [f"{products[p]} alone" for p in shipment.carries if p not in lost]
+        if wrong:
+            violations.append(
+                f"CANCEL_POSSIBLE: {', '.join(wrong)} cannot be cancelled of {shipment.label}"
+            )
+            continue
+        spend = spend + shipment.cancel_fee
+        if shipment.in_parts:
+            for product, quantity in lost.items():
+                saved = saved + shipment.worth(product, quantity)
+        elif shipment.value is not None:
+            saved = saved + shipment.value
+        for product, quantity in lost.items():
             replaced[product] += quantity
+            counted_on = used[SourceKind.SHIPMENT, shipment_id, product]
+            if counted_on > shipment.carries[product] - quantity:
+                violations.append(
+                    f"CANCELLED: {counted_on} of {products[product]} are counted on, "
+                    f"but {quantity} of {shipment.label} would be cancelled"
+                )
     instead: dict[str, Decimal] = defaultdict(lambda: ZERO)
-    for (_, product, _), quantity in wanted.items():
+    for (_, product), quantity in bought.items():  # also what goes into stock: it did before
         instead[product] += quantity
     for product, quantity in replaced.items():
         # Goods nobody ordered yet have a purpose too: a plan replaces a purchase, never drops it.
@@ -362,14 +419,20 @@ def evaluate(
             violations.append(f"NO_OVER_DELIVERY: {to.label} gets too much")
 
     made = []
-    given = defaultdict(list)
+    given: dict[str, dict[str, None]] = defaultdict(dict)
     for flow in flows:
         if flow.source is SourceKind.PRODUCTION and flow.order_id in consumers:
-            given[flow.source_id].append(flow)
-    for m in making_order(network.productions):
+            given[flow.source_id][flow.order_id] = None
+    running = {
+        m.id: m
+        for m in network.productions
+        if used[SourceKind.PRODUCTION, m.id, m.product_id] or (m.planned and m.uses)
+    }
+    slots = _scheduled(network, running, arrives, given)
+    for m in making_order(running.values()):
         quantity = used[SourceKind.PRODUCTION, m.id, m.product_id]
         if quantity == ZERO:
-            continue
+            continue  # for stock; it only keeps its machine busy
         for component, need in m.needs.items():
             if served[m.id, component] * m.batch < need * quantity:
                 violations.append(
@@ -378,22 +441,15 @@ def evaluate(
                 )
         if m.cost_per_unit is not None:
             spend = spend + m.cost_per_unit * quantity
-        last, why = max(arrives[m.id], default=(network.now, ""))
-        begins = max(m.starts_at, network.now, last)
-        ready = begins + m.takes
-        text = f"{m.label} is ready {ready:%d %b}"
-        if last > max(m.starts_at, network.now):
-            text += f", because {why}"
-        for flow in given[m.id]:
-            arrives[flow.order_id].append((ready, text))
+        slot = slots[m.id]
         made.append(
             ProductionOutcome(
                 production_id=m.id,
                 label=m.label,
                 product_id=m.product_id,
                 quantity=quantity,
-                ready_at=ready,
-                because=_reasons(arrives[m.id]),
+                ready_at=slot.ready,
+                because=tuple(dict.fromkeys([*slot.because, *_reasons(arrives[m.id])])),
             )
         )
 
@@ -407,6 +463,56 @@ def evaluate(
         violations=tuple(dict.fromkeys(violations)),
         productions=tuple(made),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _Scheduled:
+    ready: datetime
+    because: tuple[str, ...]
+
+
+def _scheduled(
+    network: Network,
+    running: Mapping[str, Production],
+    arrives: Arrivals,
+    given: Mapping[str, Iterable[str]],
+) -> dict[str, _Scheduled]:
+    """When each production is ready, and tells whoever gets something of it: ``arrives``."""
+    machines, slots = Machines(network), dict[str, _Scheduled]()
+    waits = dict.fromkeys(running, 0)
+    for source in running:
+        for to in given.get(source, ()):
+            if to in waits:
+                waits[to] += 1
+    queue: list[tuple[datetime, datetime, str]] = []
+
+    def queue_up(m: Production) -> None:
+        last = max((at for at, _ in arrives[m.id]), default=network.now)
+        heappush(queue, (max(m.starts_at, network.now, last), m.starts_at, m.id))
+
+    for i, m in running.items():
+        if not waits[i]:
+            queue_up(m)
+    while queue:
+        m = running[heappop(queue)[2]]
+        slot = machines.place(m, (at for at, _ in arrives[m.id]))
+        last, why = max(arrives[m.id], default=(network.now, ""))
+        text = f"{m.label} is ready {slot.ready:%d %b}"
+        reasons = []
+        if slot.waits_for is not None:
+            reasons.append(f"{slot.waits_for} is busy until {slot.begins:%d %b}")
+        if last > max(m.starts_at, network.now):
+            reasons.append(why)
+        if reasons:
+            text += f", because {' and '.join(reasons)}"
+        slots[m.id] = _Scheduled(slot.ready, tuple(reasons[:1] if slot.waits_for else ()))
+        for to in given.get(m.id, ()):
+            arrives[to].append((slot.ready, text))
+            if to in waits:
+                waits[to] -= 1
+                if not waits[to]:
+                    queue_up(running[to])
+    return slots
 
 
 def capacities(network: Network) -> dict[tuple[SourceKind, str, str], Decimal]:

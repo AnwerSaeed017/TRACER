@@ -1,3 +1,6 @@
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from tracer.modules.ingestion.adapters.email.keyword_extractor import KeywordDisruptionExtractor
@@ -82,6 +85,14 @@ def test_no_impact_window_is_invented() -> None:
     report = extract(email("SHIP-501 delayed until 12 November", ""))
     assert report is not None
     assert (report.impact_start, report.impact_end) == (None, None)
+
+
+def test_how_long_a_stop_lasts_is_how_long_the_disruption_lasts() -> None:
+    sent = datetime(2027, 1, 1, tzinfo=UTC)
+    told = email("Force majeure", "We had a fire. Production is stopped for 30 days.")
+    report = extract(replace(told, sent_at=sent))
+    assert report is not None
+    assert report.impact_end == sent + timedelta(days=30)
 
 
 def test_only_the_party_in_the_sentence_that_states_the_problem_is_the_problem() -> None:

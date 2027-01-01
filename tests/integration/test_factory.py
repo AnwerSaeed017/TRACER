@@ -127,6 +127,92 @@ async def test_a_late_component_is_bought_elsewhere_and_the_late_purchase_cancel
     assert sent == {"create_purchase_order", "cancel_purchase"}
 
 
+async def test_part_of_a_purchase_is_cancelled_and_stays_cancelled(world: World) -> None:
+    """Two boxes more are on that ship, for an order nobody is in a hurry for: they still come."""
+    entities, relations = factory(world)
+    relations = [
+        replace(r, attributes={
+            "quantity": {"amount": "11", "unit": "BOX"},
+            "value": {"amount": "2444.44", "currency": "USD"}})
+        if r.type_key == "CARRIES" else r
+        for r in relations
+    ]  # fmt: skip
+    entities.append(EntityRow(
+        type_key="CUSTOMER_ORDER", key="ORD-SPARE", name="ORD-SPARE", attributes={
+            "status": "open", "late_penalty_per_day": {"amount": "1", "currency": "USD"},
+            "promised_date": (world.container.clock.now() + timedelta(days=40)).isoformat(),
+        }))  # fmt: skip
+    for relation, target, attributes in (
+        ("REQUIRES", ("PRODUCT", "MOTOR"), {"quantity": {"amount": "24", "unit": "EACH"}}),
+        ("FULFILLED_FROM", ("WAREHOUSE", "PLANT"), {}),
+    ):
+        relations.append(RelationRow(
+            type_key=relation, source=("CUSTOMER_ORDER", "ORD-SPARE"), target=target,
+            attributes=attributes))  # fmt: skip
+    await world.load(entities, relations)
+    case = await world.email(*LATE_MOTORS)
+    analysis = await world.analysis(case)
+    cancel = operations(analysis)["cancel_purchase"]
+    assert (cancel["shipment"], cancel["product"]) == ("SHIP-M", "MOTOR")
+    assert "Cancel 108 x MOTOR of the purchase that comes with" in cancel["text"]  # whole boxes
+    assert analysis["proposal"]["saved"]["amount"] == "1999.99"  # 9 of 11 boxes, rounded down
+    await world.approve(case)
+    done = await world.simulator("GET", "/operations")
+    [sent] = [o["payload"] for o in done if o["operation"] == "cancel_purchase"]
+    assert (sent["product"], sent["quantity"], sent["unit"]) == ("MOTOR", "108", "EACH")
+
+    # Another report about the same ship: what was cancelled does not come back.
+    later = await world.email(LATE_MOTORS[0], LATE_MOTORS[1].replace("14", "20"))
+    assert later.id != case.id
+    again = await world.analysis(later)
+    assert all(o["late_days"] == 0 for o in again["impact"]["orders"])
+    assert "Cancel 1" not in str(again["options"])
+
+
+async def test_what_can_wait_makes_room_on_the_machine(world: World) -> None:
+    """The motors come on day 9. The line then makes grilles for stock until day 12, and other work
+    of the company, which this disruption does not touch, until day 9."""
+    entities, relations = factory(world, second=False)
+    now = world.container.clock.now()
+
+    def planned(name: str, starts: int, ends: int) -> EntityRow:
+        times = {"planned_start": starts, "planned_finish": ends}
+        return EntityRow(type_key="PRODUCTION_ORDER", key=name, name=name, attributes={
+            "status": "planned", **{k: (now + timedelta(days=d)).isoformat()
+                                    for k, d in times.items()}})  # fmt: skip
+
+    def link(kind: str, a: tuple[str, str], b: tuple[str, str], **more: Any) -> RelationRow:
+        return RelationRow(type_key=kind, source=a, target=b, attributes=more)
+
+    line, pieces = ("WORK_CENTER", "LINE-1"), {"quantity": {"amount": "10", "unit": "EACH"}}
+    grille, other = ("PRODUCTION_ORDER", "MO-GRILLE"), ("PRODUCTION_ORDER", "MO-OTHER")
+    entities += [
+        EntityRow(type_key=line[0], key=line[1], name="Assembly line", attributes={}),
+        *(EntityRow(type_key="PRODUCT", key=p, name=p, attributes={}) for p in ("GRILLE", "PIPE")),
+        planned("MO-GRILLE", 9, 12), planned("MO-OTHER", 8, 9),
+    ]  # fmt: skip
+    relations += [
+        *(link("OCCUPIES", o, line) for o in (("PRODUCTION_ORDER", "MO-1"), grille, other)),
+        link("PRODUCES", grille, ("PRODUCT", "GRILLE"), **pieces),
+        # Grilles take steel too, so they are part of the same network; pipes are not.
+        link("REQUIRES", grille, ("PRODUCT", "STEEL"), quantity={"amount": "1", "unit": "KG"}),
+        link("PRODUCES", other, ("PRODUCT", "PIPE"), **pieces),
+    ]
+    await world.load(entities, relations)
+    case = await world.email(LATE_MOTORS[0], LATE_MOTORS[1].replace("14", "5"))
+    analysis = await world.analysis(case)
+    [order] = [o for o in analysis["impact"]["orders"] if o["label"] == "ORD-FAN"]
+    assert order["late_days"] == 5  # ready on day 15, due on day 10
+    assert "Assembly line (LINE-1) is busy until" in order["because"][0]
+    assert not any("people and machines" in a for a in analysis["situation"]["assumptions"])
+    move = operations(analysis)["reschedule_production"]
+    assert move["production"] == "MO-GRILLE"
+    assert "Start MO-GRILLE on" in move["text"]
+    assert analysis["proposal"]["likely"]["orders"][0]["late_days"] == 2  # day 9 and 3 days of work
+    await world.approve(case)
+    assert ("reschedule_production", False) in await world.operations()
+
+
 async def test_what_a_plan_bought_is_not_free_when_the_erp_shows_it(world: World) -> None:
     await world.load(*factory(world))
     await world.approve(await world.email(*LATE_MOTORS))

@@ -15,6 +15,7 @@ from tracer.modules.reasoning.adapters.cp_sat_planner import CpSatPlanner
 from tracer.modules.reasoning.domain.deduction import evaluate, net
 from tracer.modules.reasoning.domain.network import (
     NO_DISRUPTION,
+    Cut,
     Disruption,
     Flow,
     Network,
@@ -82,28 +83,102 @@ def test_a_late_purchase_is_cancelled_when_its_fee_is_less_than_its_worth() -> N
         )
 
     option = best(world(50), Disruption({"S": 11}))
-    assert option.cancelled == {"S"}
+    assert option.cancelled == {Cut("S", PUMP, Decimal(10))}
     assert (option.spend, option.saved, option.expected_total) == (usd(950), usd(800), usd(150))
     option = best(world(799), Disruption({"S": 11}))
-    assert option.cancelled == {"S"}  # one dollar is a dollar
+    assert option.cancelled  # one dollar is a dollar
     option = best(world(801), Disruption({"S": 11}))
     assert option.cancelled == frozenset()
     assert option.expected_total == usd(900)
 
 
 def test_only_what_is_replaced_is_cancelled() -> None:
-    """The shipment also brings 40 for stock. Nobody asked for them today, someone will."""
+    """The shipment also brings 40 for stock. Nobody asked for them today, someone will. What the
+    ten alone cost is not known, so it is all or nothing."""
     late = shipment("S", 50, arrives=1, cancel_fee=usd(0), value=usd(4000))
     world = network(
         shipments=(late,), orders=(order("A", 10, due=2),), offers=(offer("s", 90, days=1),)
     )
     assert best(world, Disruption({"S": 11})).cancelled == frozenset()
-    dropped = evaluate(world, NO_DISRUPTION, [], cancelled=frozenset({"S"}))
+    everything = frozenset({Cut("S", PUMP, Decimal(50))})
+    dropped = evaluate(world, NO_DISRUPTION, [], cancelled=everything)
     assert dropped.violations[0].startswith("REPLACED")
-    counted_on = evaluate(
-        world, NO_DISRUPTION, net(world, NO_DISRUPTION), cancelled=frozenset({"S"})
+    counted_on = evaluate(world, NO_DISRUPTION, net(world, NO_DISRUPTION), cancelled=everything)
+    assert any(v.startswith("CANCELLED") for v in counted_on.violations)
+    a_part = frozenset({Cut("S", PUMP, Decimal(10))})
+    assert "CANCEL_POSSIBLE" in evaluate(world, NO_DISRUPTION, [], cancelled=a_part).violations[0]
+
+
+def test_part_of_a_purchase_is_cancelled_and_the_rest_still_comes() -> None:
+    """Ten of fifty are needed on day 2. They are bought elsewhere for 900 and need not be paid
+    here (10 x 80); the supplier wants 50 for changing the purchase."""
+    late = shipment(
+        "S",
+        50,
+        arrives=1,
+        cancel_fee=usd(50),
+        line_values={PUMP: usd(4000)},
+        packs={PUMP: Decimal(5)},
     )
-    assert counted_on.violations[0].startswith("CANCELLED")
+    world = network(
+        shipments=(late,),
+        orders=(order("A", 10, due=2), order("B", 40, due=30)),
+        offers=(offer("s", 90, days=1),),
+    )
+    disruption = Disruption({"S": 11})
+    option = best(world, disruption)
+    assert option.cancelled == {Cut("S", PUMP, Decimal(10))}
+    assert (option.spend, option.saved, option.likely.late_days) == (usd(950), usd(800), 0)
+
+    def problem(quantity: int, flows: tuple[Flow, ...] = option.flows) -> str:
+        cut = frozenset({Cut("S", PUMP, Decimal(quantity))})
+        return " ".join(evaluate(world, disruption, flows, cancelled=cut).violations)
+
+    assert problem(10) == ""
+    assert "CANCELLED" in problem(15)  # B counts on 40
+    assert "CANCEL_POSSIBLE" in problem(7)  # sold in boxes of five
+    assert "CANCEL_POSSIBLE" in problem(55)
+    assert "CANCEL_POSSIBLE" in problem(0)
+
+
+def test_a_part_that_has_no_exact_price_is_never_said_to_save_more() -> None:
+    late = shipment("S", 3, arrives=1, cancel_fee=usd(0), line_values={PUMP: usd(100)})
+    world = network(
+        shipments=(late,),
+        orders=(order("A", 2, due=2),),
+        offers=(offer("s", 9, days=1, available=2),),
+    )
+    option = best(world, Disruption({"S": 11}))
+    assert option.cancelled == {Cut("S", PUMP, Decimal(2))}
+    assert option.saved == Money.of("66.66", "USD")
+    whole = frozenset({Cut("S", PUMP, Decimal(3))})
+    assert evaluate(world, NO_DISRUPTION, [], cancelled=whole).saved == usd(100)
+
+
+def test_one_line_of_a_purchase_is_cancelled_and_the_fee_is_paid_once() -> None:
+    late = shipment(
+        "S", 10, arrives=1, cancel_fee=usd(20),
+        line_values={PUMP: usd(800), "motor": usd(500), "valve": usd(70)},
+    )  # fmt: skip
+    late = replace(late, carries={**late.carries, "motor": Decimal(5), "valve": Decimal(7)})
+    world = network(
+        shipments=(late,),
+        orders=(order("A", 10, due=2), order("B", {"motor": 5}, due=2)),
+        offers=(offer("s", 90, days=1), offer("t", 100, days=1, product="motor")),
+    )
+    option = best(world, Disruption({"S": 11}))  # the valves nobody asked for still come
+    assert option.cancelled == {Cut("S", PUMP, Decimal(10)), Cut("S", "motor", Decimal(5))}
+    assert (option.spend, option.saved) == (usd(900 + 500 + 20), usd(1300))
+
+
+def test_a_purchase_that_also_brings_something_unneeded_is_not_cancelled_as_a_whole() -> None:
+    late = shipment("S", 10, arrives=1, cancel_fee=usd(0), value=usd(5000))
+    late = replace(late, carries={**late.carries, "valve": Decimal(7)})
+    world = network(
+        shipments=(late,), orders=(order("A", 10, due=2),), offers=(offer("s", 90, days=1),)
+    )
+    option = best(world, Disruption({"S": 11}))
+    assert (option.cancelled, option.likely.late_days) == (frozenset(), 0)
 
 
 # ---------------------------------------------------------------------- production
@@ -298,7 +373,8 @@ def test_no_random_factory_yields_an_impossible_or_worse_plan(
         ),
         shipments=(
             shipment("S", quantity, arrives, product="motor", expedite_cost=usd(30),
-                     expedite_days_saved=3, cancel_fee=usd(5), value=usd(10 * quantity)),
+                     expedite_days_saved=3, cancel_fee=usd(5),
+                     line_values={"motor": usd(10 * quantity)}),
         ),
         productions=(
             *(
@@ -330,7 +406,7 @@ def test_no_random_factory_yields_an_impossible_or_worse_plan(
     assert solved is not None
     claimed = assess(
         world, disruption, DEFAULT_SCENARIOS, Strategy.BALANCED,
-        solved.flows, solved.expedited, solved.cancelled,
+        solved.flows, solved.expedited, solved.cancelled, solved.moves,
     )  # fmt: skip
     assert check(claimed, baseline, Limits()) == ()
     if baseline.worst_total.amount:

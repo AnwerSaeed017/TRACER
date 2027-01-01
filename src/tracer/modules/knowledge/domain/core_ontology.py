@@ -156,6 +156,19 @@ _TYPES: Final = (
         ),
     ),
     EntityTypeDefinition(
+        "WORK_CENTER",
+        "Work center",
+        "A machine or a line, with the people who work there.",
+        attributes=(
+            _a(
+                "parallel",
+                AttributeType.INTEGER,
+                minimum=Decimal(1),
+                description="productions it works on at the same time; without it: one",
+            ),
+        ),
+    ),
+    EntityTypeDefinition(
         "INVENTORY_LOT", "Inventory lot", "A quantity of one product held together."
     ),
     EntityTypeDefinition(
@@ -206,7 +219,24 @@ _RELATIONS: Final = (
     ),
     RelationTypeDefinition("SENT_BY", "sent by", frozenset({"SHIPMENT"}), frozenset({"SUPPLIER"})),
     RelationTypeDefinition(
-        "CARRIES", "carries", frozenset({"SHIPMENT"}), frozenset({"PRODUCT"}), attributes=(_AMOUNT,)
+        "CARRIES",
+        "carries",
+        frozenset({"SHIPMENT"}),
+        frozenset({"PRODUCT"}),
+        attributes=(
+            _AMOUNT,
+            _a(
+                "value",
+                AttributeType.MONEY,
+                minimum=_ZERO,
+                description="what these goods cost; known for all: part of it can be cancelled",
+            ),
+            _optional_amount(
+                "sold_in",
+                exclusive_minimum=True,
+                description="cancelled only in multiples of this; without it: of the unit stated",
+            ),
+        ),
     ),
     RelationTypeDefinition(
         "TRANSPORTED_BY", "transported by", frozenset({"SHIPMENT"}), frozenset({"CARRIER"})
@@ -294,6 +324,14 @@ _RELATIONS: Final = (
             _optional_amount("available_quantity", description="that can be made besides the plan"),
         ),
         description="Takes its components from the stock there and puts the product there.",
+    ),
+    RelationTypeDefinition(
+        "OCCUPIES",
+        "occupies",
+        frozenset({"PRODUCT", "PRODUCTION_ORDER"}),
+        frozenset({"WORK_CENTER"}),
+        description="While it is made, nothing else can use this place. The narrowest one, if "
+        "there are several.",
     ),
     RelationTypeDefinition(
         "AFFECTS",

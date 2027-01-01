@@ -228,7 +228,7 @@ export type Table = {
 export type Field = {
   name: string;
   label: string;
-  reads: "code" | "text" | "quantity" | "money" | "days" | "date" | "unit" | "currency" | "status";
+  reads: "code" | "text" | "quantity" | "money" | "days" | "count" | "date" | "unit" | "currency" | "status";
   required: boolean;
   gives: string;
   choices: Record<string, string> | null;

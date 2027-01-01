@@ -9,12 +9,17 @@ Decisions are taken now and hold in every scenario; only the lateness differs pe
     x[order, product, source]   quantity, and used[...]: whether any is taken
     fast[shipment]              pay to expedite it. Normal and expedited goods share one capacity:
                                 it is the same shipment.
-    drop[shipment]              cancel it: nobody may count on it, and as much is bought instead
+    drop[shipment]              cancel some of it and pay the fee; cut[shipment, product] says how
+                                much: nobody may count on that, and as much is bought instead
     late[order, scenario]    >= lateness of every source it uses; the horizon if anything is short
+    begin[production]           when a planned production begins: as planned, or later
     ready[production, scenario] >= every component's arrival + the time it takes to make it
 
 A production is a consumer (``x`` for its components) and a source (``x`` for whoever gets the
-product); what it gives needs its share of every component.
+product); what it gives needs its share of every component. No machine works on more at once than
+it can. What misses its time gets the best place here, and by the rule in ``machines.py`` the first
+one, so the model promises too much now and then. ``evaluate`` says what a plan is
+really worth, and a plan worth less than promised is not called the best there is.
 
 A disruption at a large company touches hundreds of orders, but mostly many small problems at
 once: ``independent_parts`` takes them apart, each is solved to the end, and parts where nothing is
@@ -34,18 +39,22 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any, Final
 
 from ortools.sat.python import cp_model
 
 from tracer.modules.reasoning.domain.deduction import DAY, late_by, net
+from tracer.modules.reasoning.domain.machines import calendars
 from tracer.modules.reasoning.domain.network import (
+    CENT,
     Consumer,
+    Cut,
     Disruption,
     Flow,
     InboundShipment,
     Lot,
+    Move,
     Network,
     Offer,
     Order,
@@ -56,15 +65,18 @@ from tracer.modules.reasoning.domain.network import (
 )
 from tracer.modules.reasoning.domain.recovery import (
     Limits,
+    Option,
     Scenario,
     Solution,
     Strategy,
+    assess,
     do_nothing,
 )
 
 DEFAULT_TIME_LIMIT_SECONDS: Final = 15.0
 MIN_SECONDS: Final = 1.0
 TIDY_STEPS: Final = 0.5
+FINE_PRICE: Final = Decimal("0.0001")  # of one piece, when only the whole line has a price
 LARGEST: Final = 2**61  # the solver adds up costs in 64 bits
 _SOLVED: Final = (cp_model.OPTIMAL, cp_model.FEASIBLE)
 
@@ -86,7 +98,8 @@ class CpSatPlanner:
         end = time.monotonic() + self._time_limit
         flows: list[Flow] = []
         fast: set[str] = set()
-        dropped: set[str] = set()
+        dropped: set[Cut] = set()
+        moves: set[Move] = set()
         proven = True
         for part in parts:  # smallest first: the largest gets the time the others leave
             baseline = do_nothing(part, disruption, scenarios)
@@ -100,8 +113,9 @@ class CpSatPlanner:
             flows += solved.flows
             fast |= solved.expedited
             dropped |= solved.cancelled
+            moves |= solved.moves
             proven = proven and solved.proven_optimal
-        return Solution(tuple(flows), frozenset(fast), frozenset(dropped), proven)
+        return Solution(tuple(flows), frozenset(fast), frozenset(dropped), frozenset(moves), proven)
 
     def _solve_part(
         self,
@@ -133,7 +147,11 @@ class CpSatPlanner:
         tidy = _solver(seconds)
         # Not worth much waiting. Counted in the solver's own steps: the same on every machine.
         tidy.parameters.max_deterministic_time = TIDY_STEPS
-        best = built.read(tidy) if tidy.solve(model) in _SOLVED else first
+        tidied = tidy.solve(model) in _SOLVED
+        best = built.read(tidy) if tidied else first
+        if network.work_centers:
+            real = assess(network, disruption, scenarios, strategy, *best[:4])
+            proven = proven and built.promises(tidy if tidied else solver, real)
         return best._replace(proven_optimal=proven)
 
 
@@ -170,10 +188,13 @@ def independent_parts(network: Network, disruption: Disruption) -> list[Network]
 
     consumers = network.consumers
     lots = {lot.id: lot for lot in network.lots}
+    on: dict[str, str] = {}  # work center -> something made there
     for order in network.orders:
         join(order.needs)
     for production in network.productions:
         join([production.product_id, *production.needs])
+        if production.uses is not None:  # whoever is late here may wait for the other there
+            join([on.setdefault(production.uses, production.product_id), production.product_id])
     for shipment in network.shipments:
         one_decision = shipment.expedite_cost is not None or shipment.can_be_cancelled
         if one_decision and disruption.delay_days.get(shipment.id):
@@ -202,7 +223,10 @@ def independent_parts(network: Network, disruption: Disruption) -> list[Network]
             if product in part_of:
                 carries[part_of[product]][product] = quantity
         for key, goods in carries.items():
-            inbound[key].append(replace(shipment, carries=goods))
+            rest = replace(shipment, carries=goods)
+            if len(goods) < len(shipment.carries) and not shipment.in_parts:
+                rest = replace(rest, cancel_fee=None)  # nobody replaces what nobody needs
+            inbound[key].append(rest)
     for r in network.reservations:
         if r.lot_id in lots and lots[r.lot_id].product_id in part_of:
             reserved[part_of[lots[r.lot_id].product_id]].append(r)
@@ -273,6 +297,10 @@ class _Model:
         for c in network.consumers.values():
             for product, need in c.needs.items():
                 self._wanted[product] += c.most_of(product) if isinstance(c, Production) else need
+        for s in network.shipments:
+            if s.can_be_cancelled:
+                for product, quantity in s.carries.items():
+                    self._wanted[product] = max(self._wanted[product], quantity)
         self._cost_scale = self._largest_scale(limits)
 
         self.used: dict[tuple[str, str, SourceKind, str], cp_model.IntVar] = {}
@@ -291,9 +319,20 @@ class _Model:
             s.id: self.model.new_bool_var("") for s in delayed if s.expedite_cost is not None
         }
         self._drop = {s.id: self.model.new_bool_var("") for s in delayed if s.can_be_cancelled}
+        self._cut = {
+            (s.id, product): self._part(s, product)
+            for s in delayed
+            if s.can_be_cancelled
+            for product in s.carries
+        }
         self._ready = self._ready_times()
+        self._reasons: dict[tuple[str, int], list[cp_model.IntVar]] = defaultdict(list)
+        self._planned = {
+            m.id: self._begins(m) for m in self._productions if m.planned and m.uses and m.takes
+        }
         for production in self._productions:
             self._make(production)
+        self._share_machines()
         for order in network.orders:
             self._serve(order)
         self._respect_capacity()
@@ -303,10 +342,16 @@ class _Model:
                 self._spend.append(
                     self._fast[shipment.id] * self._money(shipment.expedite_cost.amount)
                 )
-            if shipment.id in self._drop and shipment.cancel_fee and shipment.value:
+            if shipment.id in self._drop and shipment.cancel_fee is not None:
                 drop = self._drop[shipment.id]
                 self._spend.append(drop * self._money(shipment.cancel_fee.amount))
-                self._saved.append(drop * self._money(shipment.value.amount))
+                if shipment.in_parts:
+                    for product, quantity in shipment.carries.items():
+                        each = shipment.line_values[product].amount / quantity
+                        price = int(each * self._cost_scale / self._per_unit[product])
+                        self._saved.append(self._cut[shipment.id, product] * price)
+                elif shipment.value is not None:
+                    self._saved.append(drop * self._money(shipment.value.amount))
 
         self.spend = cp_model.LinearExpr.sum(self._spend)
         cost = self.spend - cp_model.LinearExpr.sum(self._saved)
@@ -335,7 +380,7 @@ class _Model:
         goods between sources an order already uses is work for someone too. Added only when it is
         minimised: the first, hard search is slower with it."""
         usual = {(f.order_id, f.product_id, f.source, f.source_id): f.quantity for f in baseline}
-        changed: list[cp_model.LinearExprT] = list(self._drop.values())
+        changed: list[cp_model.LinearExprT] = [*self._drop.values(), *self._moved.values()]
         for key, x in self._x.items():
             if key not in usual:
                 changed.append(self.used[key])
@@ -344,6 +389,18 @@ class _Model:
             self.model.add(x == self._units(key[1], usual[key])).only_enforce_if(~differs)
             changed.append(differs)
         return cp_model.LinearExpr.sum(changed)
+
+    def _part(self, shipment: InboundShipment, product: str) -> cp_model.LinearExprT:
+        """How much of it is cancelled: nothing without ``drop``, else what the supplier sells."""
+        there, drop = self._units(product, shipment.carries[product]), self._drop[shipment.id]
+        pack = self._units(product, shipment.packs.get(product, Decimal(1)))
+        if not shipment.in_parts or there % pack:
+            whole = self.model.new_bool_var("") if shipment.in_parts else drop
+            self.model.add(whole <= drop)
+            return whole * there
+        packs = self.model.new_int_var(0, there // pack, "")
+        self.model.add(packs <= there // pack * drop)
+        return packs * pack
 
     # -------------------------------------------------------------- constraints
 
@@ -362,6 +419,9 @@ class _Model:
         """Its components: enough of each for whatever it gives, however little that is."""
         gives = self.model.new_int_var(0, self._units(m.product_id, m.quantity), "")
         self._gives[m.id] = gives
+        if not m.planned and m.uses:
+            self._runs[m.id] = self.model.new_bool_var("")
+            self.model.add(gives <= self._units(m.product_id, m.quantity) * self._runs[m.id])
         if m.cost_per_unit is not None:
             self._spend.append(gives * self._price(m.product_id, m.cost_per_unit.amount))
         for component, need in m.needs.items():
@@ -457,6 +517,22 @@ class _Model:
         else:
             self.model.add(ready >= self._ticks(at + to.takes)).only_enforce_if(used, ~fast)
             self.model.add(ready >= self._ticks(at_fast + to.takes)).only_enforce_if(used)
+        if to.planned and to.uses:
+            self._late_if(to, scenario, self._ticks(at), used, *([] if fast is None else [~fast]))
+            if fast is not None and at_fast is not None:
+                self._late_if(to, scenario, self._ticks(at_fast), used)
+
+    def _late_if(
+        self, m: Production, scenario: int, at: cp_model.LinearExprT, *given: cp_model.LiteralT
+    ) -> None:
+        """One reason why it may begin later than planned: a component that comes after that."""
+        if m.id not in self._begin or (isinstance(at, int) and at <= self._ticks(m.starts_at)):
+            return
+        reason = self.model.new_bool_var("")
+        for condition in given:
+            self.model.add_implication(reason, condition)
+        self.model.add(at > self._begin[m.id]).only_enforce_if(reason)
+        self._reasons[m.id, scenario].append(reason)
 
     def _after_production(self, to: Consumer, used: cp_model.IntVar, m: Production) -> None:
         for i in range(len(self._versions)):
@@ -471,16 +547,70 @@ class _Model:
                 self.model.add(
                     self._ready[to.id, i] >= ready + self._ticks_of(to.takes)
                 ).only_enforce_if(used)
+                self._late_if(to, i, ready, used)
+
+    def _share_machines(self) -> None:
+        on: dict[str, list[Production]] = defaultdict(list)
+        for m in self._productions:
+            if m.uses and m.takes:
+                on[m.uses].append(m)
+        network, as_planned = self._network, calendars(self._network)
+        lanes = {c.id: c.lanes for c in network.work_centers}
+        for center, made_there in on.items():
+            if center not in lanes:
+                continue
+            others = []
+            for b in network.bookings:
+                if b.work_center_id == center and b.ends > network.now:
+                    begins = max(0, self._ticks(b.begins))
+                    size = self._ticks(b.ends) - begins
+                    others.append(self.model.new_fixed_size_interval_var(begins, size, ""))
+            # An ERP that plans more than there is room for keeps its plan: what is in time stays.
+            most = max(lanes[center], as_planned[center].most())
+            slots = [self._planned[m.id] for m in made_there if m.planned]
+            slots += others
+            self.model.add_cumulative(slots, [1] * len(slots), most)
+            for i in range(len(self._versions)):
+                slots = []
+                for m in made_there:
+                    ready, takes = self._ready[m.id, i], self._ticks_of(m.takes)
+                    if m.id in self._begin:
+                        begin, late = self._begin[m.id], self.model.new_bool_var("")
+                        self.model.add(ready - takes >= begin)
+                        self.model.add(ready - takes == begin).only_enforce_if(~late)
+                        self.model.add_bool_or(*self._reasons[m.id, i], ~late)
+                    if m.planned:
+                        slot = self.model.new_interval_var(ready - takes, takes, ready, "")
+                    else:
+                        slot = self.model.new_optional_interval_var(
+                            ready - takes, takes, ready, self._runs[m.id], ""
+                        )
+                    slots.append(slot)
+                slots += others
+                self.model.add_cumulative(slots, [1] * len(slots), most)
+
+    def _begins(self, m: Production) -> cp_model.IntervalVar:
+        """Its place in the new plan. Never earlier: nobody knows why it was planned that day."""
+        planned, takes = self._ticks(m.starts_at), self._ticks_of(m.takes)
+        begin = self.model.new_int_var(planned, max(planned, self._end), "")
+        moved = self._moved[m.id] = self.model.new_bool_var("")
+        self.model.add(begin == planned).only_enforce_if(~moved)
+        self._begin[m.id] = begin
+        return self.model.new_interval_var(begin, takes, begin + takes, "")
 
     def _ready_times(self) -> dict[tuple[str, int], cp_model.IntVar]:
         """Production needs moments, not days late. They are counted in the coarsest step that
         hits every moment of this network exactly: usually days, never less than exact."""
         self._gives: dict[str, cp_model.IntVar] = {}
+        self._runs: dict[str, cp_model.IntVar] = {}
+        self._begin: dict[str, cp_model.IntVar] = {}
+        self._moved: dict[str, cp_model.IntVar] = {}
         self._tick = timedelta(days=1)
         if not self._productions:
             return {}
         network = self._network
         moments = [o.due_at for o in network.orders] + [p.starts_at for p in self._productions]
+        moments += [max(at, network.now) for b in network.bookings for at in (b.begins, b.ends)]
         for version in self._versions:
             for s in network.shipments:
                 moments += [arrival(network, version, s, expedited=e) for e in (False, True)]
@@ -491,6 +621,7 @@ class _Model:
         slowest = max([o.lead_time_days for o in self._offers], default=0)
         slowest = max([slowest, *(s.transfer_days for s in network.sites)])
         end = self._ticks(latest + slowest * DAY + sum((p.takes for p in self._productions), DAY))
+        self._end = end
         return {
             (p.id, i): self.model.new_int_var(
                 self._ticks(max(p.starts_at, network.now) + p.takes), end, ""
@@ -523,9 +654,7 @@ class _Model:
                     self._taken[SourceKind.SHIPMENT, shipment.id, product]
                 )
                 there = self._units(product, quantity)
-                self.model.add(taken <= there)
-                if shipment.id in self._drop:
-                    self.model.add(taken <= there * (1 - self._drop[shipment.id]))
+                self.model.add(taken <= there - self._cut.get((shipment.id, product), 0))
         for m in self._productions:
             taken = cp_model.LinearExpr.sum(self._taken[SourceKind.PRODUCTION, m.id, m.product_id])
             self.model.add(taken == self._gives[m.id])
@@ -534,11 +663,14 @@ class _Model:
         """One purchase per supplier, product and place: at least the minimum, in whole packs."""
         offers = {(o.supplier_id, o.product_id): o for o in self._offers}
         sizes: dict[Offer, list[cp_model.IntVar]] = defaultdict(list)
-        instead: dict[str, list[cp_model.IntVar]] = defaultdict(list)
+        instead: dict[str, list[cp_model.LinearExprT]] = defaultdict(list)
+        cut: dict[str, list[cp_model.LinearExprT]] = defaultdict(list)
+        for (_, product), amount in self._cut.items():
+            cut[product].append(amount)
         for (supplier, product, _), parts in self._bought.items():
             offer = offers[supplier, product]
-            instead[product] += parts
-            # Nobody buys more than everybody needs, rounded up to what is sold.
+            # Nobody buys more than everybody needs or a cancelled purchase would have brought,
+            # rounded up to what is sold.
             most = self._units(
                 product, min(offer.available, offer.order_size(self._wanted[product]))
             )
@@ -556,21 +688,28 @@ class _Model:
                 self.model.add(size == packs * pack)
                 self._spend.append(packs * self._money(offer.unit_price.amount))
             sizes[offer].append(size)
+            if product in cut:
+                instead[product].append(self._whole_packs(offer, wanted, most))
         for offer, all_sizes in sizes.items():
             self.model.add(
                 cp_model.LinearExpr.sum(all_sizes) <= self._units(offer.product_id, offer.available)
             )
-        dropped: dict[str, list[cp_model.LinearExprT]] = defaultdict(list)
-        for shipment in self._network.shipments:
-            if shipment.id in self._drop:
-                for product, quantity in shipment.carries.items():
-                    dropped[product].append(
-                        self._drop[shipment.id] * self._units(product, quantity)
-                    )
-        for product, amounts in dropped.items():
+        for product, amounts in cut.items():
             self.model.add(
                 cp_model.LinearExpr.sum(instead[product]) >= cp_model.LinearExpr.sum(amounts)
             )
+
+    def _whole_packs(
+        self, offer: Offer, wanted: cp_model.LinearExpr, most: int
+    ) -> cp_model.LinearExprT:
+        """What is bought to get ``wanted``, with the rest of the last pack. The size of the
+        purchase says too much: nothing keeps the solver from buying for nobody."""
+        if offer.pack is None:
+            return wanted
+        pack = self._units(offer.product_id, offer.pack)
+        packs = self.model.new_int_var(0, most // pack, "")
+        self.model.add(packs * pack <= wanted + pack - 1)
+        return packs * pack
 
     def _protect(
         self, limits: Limits, disruption: Disruption, scenarios: Sequence[Scenario]
@@ -591,7 +730,13 @@ class _Model:
             quantity = self._units(key[1], taken.get(key, Decimal(0)))
             self.model.add_hint(x, quantity)
             self.model.add_hint(self.used[key], quantity > 0)
-        for chosen, where in ((plan.expedited, self._fast), (plan.cancelled, self._drop)):
+        begins = {m.production_id: m.starts_at for m in plan.moves}
+        for m in self._productions:
+            if m.id in self._begin:
+                self.model.add_hint(self._begin[m.id], self._ticks(begins.get(m.id, m.starts_at)))
+                self.model.add_hint(self._moved[m.id], m.id in begins)
+        cut = {c.shipment_id for c in plan.cancelled}
+        for chosen, where in ((plan.expedited, self._fast), (cut, self._drop)):
             for shipment, variable in where.items():
                 self.model.add_hint(variable, shipment in chosen)
 
@@ -606,7 +751,7 @@ class _Model:
                 found[product].append(quantity)
         for s in network.shipments:
             for product, quantity in s.carries.items():
-                found[product].append(quantity)
+                found[product] += [quantity, s.packs.get(product, quantity)]
         lots = {lot.id: lot.product_id for lot in network.lots}
         for lot in network.lots:
             found[lot.product_id].append(lot.quantity)
@@ -634,8 +779,12 @@ class _Model:
             costs.append(o.cost(o.order_size(self._wanted[o.product_id])).amount)
         for s in network.shipments:
             once = [m.amount for m in (s.expedite_cost, s.cancel_fee, s.value) if m]
-            prices += once
-            costs += once
+            values = {p: m.amount for p, m in s.line_values.items() if p in s.carries}
+            prices += [
+                *once,
+                *((v / s.carries[p]).quantize(FINE_PRICE, ROUND_FLOOR) for p, v in values.items()),
+            ]
+            costs += [*once, *values.values()]
         goods = sum(self._wanted.values(), Decimal(0))
         for each in [s.transfer_cost_per_unit for s in network.sites] + [
             p.cost_per_unit for p in network.productions
@@ -662,6 +811,11 @@ class _Model:
         """The cost of one *scaled* unit, in the same scale as ``_money``."""
         return self._money(per_unit / self._per_unit[product])
 
+    def promises(self, solver: cp_model.CpSolver, real: Option) -> bool:
+        """Whether the plan is worth what this model says. It rounds in units of its own scale."""
+        expected = Decimal(solver.value(self.expected)) / 100 / self._cost_scale
+        return real.expected_total.amount <= expected + CENT * (1 + len(self._x))
+
     def read(self, solver: cp_model.CpSolver) -> Solution:
         flows = tuple(
             Flow(*key, Decimal(solver.value(x)) / self._per_unit[key[1]])
@@ -670,8 +824,17 @@ class _Model:
         )
         used = {f.source_id for f in flows if f.source is SourceKind.SHIPMENT}
         fast = frozenset(s for s, v in self._fast.items() if solver.value(v) and s in used)
-        dropped = frozenset(s for s, v in self._drop.items() if solver.value(v))
-        return Solution(flows, fast, dropped)
+        dropped = frozenset(
+            Cut(s, p, Decimal(solver.value(v)) / self._per_unit[p])
+            for (s, p), v in self._cut.items()
+            if solver.value(v)
+        )
+        moves = frozenset(
+            Move(p, self._network.now + solver.value(self._begin[p]) * self._tick)
+            for p, v in self._moved.items()
+            if solver.value(v)
+        )
+        return Solution(flows, fast, dropped, moves)
 
 
 def _reaches(source: str | None, target: str | None) -> bool:

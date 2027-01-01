@@ -15,13 +15,16 @@ disruption (none, or a longer one) *is* the counterfactual question.
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from enum import StrEnum
 from graphlib import CycleError, TopologicalSorter
+from typing import Final
 
 from tracer.shared.errors import InvalidValueError
 from tracer.shared.guards import require_utc
 from tracer.shared.money import Money
+
+CENT: Final = Decimal("0.01")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -60,14 +63,35 @@ class InboundShipment:
     carries: Mapping[str, Decimal]  # product -> quantity
     expedite_cost: Money | None = None  # None: cannot be expedited
     expedite_days_saved: int = 0
-    # Cancelling it: the supplier charges the fee, and the value need not be paid.
-    # Either is None: cannot be cancelled, or nobody knows what that costs.
-    cancel_fee: Money | None = None
+    # Cancelling: the supplier charges the fee once, however much is cancelled, and what is
+    # cancelled need not be paid. If each product's price is known, any part of it can be
+    # cancelled; if only the ``value`` of everything is, all or nothing.
+    cancel_fee: Money | None = None  # None: cannot be cancelled, or nobody knows what it costs
     value: Money | None = None
+    line_values: Mapping[str, Money] = field(default_factory=dict)  # product -> of all of it
+    packs: Mapping[str, Decimal] = field(default_factory=dict)  # bought in multiples of this
+
+    @property
+    def in_parts(self) -> bool:
+        return self.carries.keys() <= self.line_values.keys()
 
     @property
     def can_be_cancelled(self) -> bool:
-        return self.cancel_fee is not None and self.value is not None
+        return self.cancel_fee is not None and (self.in_parts or self.value is not None)
+
+    def can_lose(self, product: str, quantity: Decimal) -> bool:
+        there = self.carries.get(product, Decimal(0))
+        if quantity == there > 0:
+            return True
+        return self.in_parts and 0 < quantity < there and not quantity % self.packs.get(product, 1)
+
+    def worth(self, product: str, quantity: Decimal) -> Money:
+        """Of a part of a line; to the cent, and never said to be more than it is."""
+        whole = self.line_values[product]
+        if quantity == self.carries[product]:
+            return whole
+        part = whole.amount * quantity / self.carries[product]
+        return Money(part.quantize(CENT, ROUND_FLOOR), whole.currency)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -120,6 +144,7 @@ class Production:
     planned: bool = True  # False: nobody ordered it yet, it is one of the things one could do
     cost_per_unit: Money | None = None  # of making it, without the components
     recipe_for: Decimal | None = None  # None: the needs are those of the whole ``quantity``
+    uses: str | None = None  # the work center it occupies meanwhile; None: always free, or unknown
 
     @property
     def batch(self) -> Decimal:
@@ -135,6 +160,41 @@ class Production:
     def possible_from(self, component: str, quantity: Decimal) -> Decimal:
         """How much can be made if there is this much of one component."""
         return self.batch * quantity / self.needs[component]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WorkCenter:
+    """A machine or a line, with the people who work there."""
+
+    id: str
+    label: str
+    lanes: int = 1  # productions it works on at the same time
+
+
+@dataclass(frozen=True, slots=True)
+class Booking:
+    """Time a work center spends on something that is not part of this network."""
+
+    work_center_id: str
+    begins: datetime
+    ends: datetime
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Cut:
+    """What is cancelled of a purchase that is on its way."""
+
+    shipment_id: str
+    product_id: str
+    quantity: Decimal
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Move:
+    """A planned production begins later than planned, so that another one can go first."""
+
+    production_id: str
+    starts_at: datetime
 
 
 type Consumer = Order | Production
@@ -153,6 +213,8 @@ class Network:
     orders: tuple[Order, ...] = ()
     offers: tuple[Offer, ...] = ()
     productions: tuple[Production, ...] = ()
+    work_centers: tuple[WorkCenter, ...] = ()
+    bookings: tuple[Booking, ...] = ()
     promised: tuple["Flow", ...] = ()  # goods still to come that an earlier plan gave to an order
     horizon_days: int = 60  # "never delivered" counts as this many days late
 
@@ -163,7 +225,12 @@ class Network:
             *(o.unit_price for o in self.offers),
             *(s.expedite_cost for s in self.shipments if s.expedite_cost),
             *(s.transfer_cost_per_unit for s in self.sites if s.transfer_cost_per_unit),
-            *(m for s in self.shipments for m in (s.cancel_fee, s.value) if m),
+            *(
+                m
+                for s in self.shipments
+                for m in (s.cancel_fee, s.value, *s.line_values.values())
+                if m
+            ),
             *(p.cost_per_unit for p in self.productions if p.cost_per_unit),
         ]
         if any(a.currency != self.currency for a in amounts):

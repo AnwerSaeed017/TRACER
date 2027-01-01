@@ -88,7 +88,7 @@ const STAGES: [string, string[]][] = [
   ["Where goods come from", ["SUPPLIER", "FACTORY", "PRODUCT"]],
   ["On the way", ["SHIPMENT", "CARRIER", "PORT"]],
   ["In stock", ["WAREHOUSE", "INVENTORY_LOT", "ALLOCATION"]],
-  ["Made here", ["PRODUCTION_ORDER"]],
+  ["Made here", ["PRODUCTION_ORDER", "WORK_CENTER"]],
   ["Who waits for them", ["CUSTOMER_ORDER", "CUSTOMER"]],
 ];
 

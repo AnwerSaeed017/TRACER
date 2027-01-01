@@ -204,6 +204,15 @@ MEANINGS: Final = _spread(
         "開始, 着手, 开始, بدء, gstrp",
         "END": "end, finish, completion, ende, fin, fim, termino, fine, bitis, selesai, zakonczen, einde, "
         "окончан, 完了, 終了, 完成, 结束, انتهاء, gltrp",
+        "MACHINE": "work center, work centre, workcenter, machine, workstation, production line, resource, "
+        "arbeitsplatz, maschine, anlage, fertigungslinie, puesto de trabajo, maquina, recurso, "
+        "centro de trabajo, linea de produccion, centro de trabalho, posto de trabalho, "
+        "linha de producao, poste de travail, poste de charge, ligne de production, centro di lavoro, "
+        "macchina, is merkezi, makine, tezgah, mesin, stasiun kerja, pusat kerja, gniazdo, "
+        "stanowisko robocze, maszyna, werkplek, рабочий центр, оборудование, станок, 作業区, 機械, 設備, "
+        "工作中心, 机器, 设备, مركز العمل, آلة, مشین, arbpl",
+        "PARALLEL": "parallel, at the same time, simultaneous, number of machines, no of machines, "
+        "number of capacities, anzahl, machines, maquinas, 台数",
         "SHORT": "short, alias, searchterm, suchbegriff, kurzname, corto, apelido, fantasia, kisa, 略称, "
         "简称, sortl",
     }
@@ -219,6 +228,10 @@ FIELDS: Final = _spread(
         "sites.name": "SITE NAME, NAME, SITE",
         "suppliers.code": "SUPPLIER CODE, SUPPLIER, CODE",
         "suppliers.name": "SUPPLIER NAME, NAME, SUPPLIER",
+        "work_centers.code": "MACHINE CODE, MACHINE, CODE",
+        "work_centers.name": "MACHINE NAME, NAME",
+        "parallel": "PARALLEL, AVAILABLE QUANTITY, AVAILABLE, QUANTITY",
+        "work_center": "MACHINE CODE, MACHINE",
         "other_name": "SHORT NAME, SHORT",
         "product": "PRODUCT CODE, PRODUCT, CODE",
         "product_name": "PRODUCT NAME, NAME",

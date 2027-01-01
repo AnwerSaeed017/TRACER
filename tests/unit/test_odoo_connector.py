@@ -64,9 +64,18 @@ ROWS: dict[str, list[dict[str, Any]]] = {
         {"id": 13, "bom_id": [12, ""], "product_id": [6, "Sand"], "product_qty": 5.0,
          "product_uom_id": [3, "lb"], "bom_product_template_attribute_value_ids": []},
     ],
+    "mrp.workorder": [
+        {"id": 14, "production_id": [11, ""], "workcenter_id": [1, "Saw"], "duration_expected": 9},
+        {"id": 15, "production_id": [11, ""], "workcenter_id": [2, "Press"],
+         "duration_expected": 50},
+        {"id": 16, "production_id": [11, ""], "workcenter_id": [1, "Saw"], "duration_expected": 9},
+    ],
+    "mrp.routing.workcenter": [
+        {"id": 17, "bom_id": [12, ""], "workcenter_id": [2, "Press"], "time_cycle": 5},
+    ],
     "purchase.order.line": [
         {"id": 21, "order_id": [20, "P1"], "price_subtotal": 3200.0, "qty_received": 0.0,
-         "currency_id": [1, "USD"]},
+         "currency_id": [1, "USD"], "product_id": [5, "Pump"], "product_uom": [5, "Carton"]},
     ],
     "stock.picking": [
         {"id": 7, "name": "WH/IN/1", "partner_id": [9, "Flow"], "state": "assigned",
@@ -146,6 +155,10 @@ async def test_the_export_says_what_odoo_says() -> None:
         "purchase_value": {"amount": "3200.00", "currency": "USD"},
         "cancellation_fee": {"amount": "320.00", "currency": "USD"},
     }
+    assert links["CARRIES", "WH/IN/1", "P9"] == {  # whole cartons of it can be called off
+        "quantity": EACH.amount(40), "value": {"amount": "3200.00", "currency": "USD"},
+        "sold_in": EACH.amount(24),
+    }  # fmt: skip
     assert things["CUSTOMER_ORDER", "S1"]["promised_date"] == "2027-01-06T00:00:00Z"
     assert things["CUSTOMER_ORDER", "S0"]["delivered_at"] == "2026-12-22T10:00:00Z"
     assert ("PRODUCT", "HOUR") not in things  # nothing that can be moved or bought in pieces
@@ -171,6 +184,11 @@ async def test_what_is_made_and_from_what() -> None:
     assert links["ALLOCATES", "WH/MO/1:SAND", "SAND@WH"]["quantity"] == KG.amount(7.5)
     recipe = links["MADE_FROM", "P9", "SAND"]
     assert recipe == {"quantity": {"amount": "5", "unit": "LB"}, "makes": EACH.amount(2)}
+    assert file.entities["WORK_CENTER", "WORKCENTER-2"]["name"] == "Press"  # the narrow one
+    assert ("OCCUPIES", "P9", "WORKCENTER-2") in links
+    assert [to for kind, of, to in links if (kind, of) == ("OCCUPIES", "WH/MO/1")] == [
+        "WORKCENTER-2"
+    ]
     assert links["MADE_AT", "P9", "WH"] == {"days": 3, "available_quantity": EACH.amount(50)}
 
 

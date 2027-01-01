@@ -4,9 +4,9 @@ The key of an action is stored in a field that is unique in ERPNext's own databa
 
 * **Something new** (a purchase, a production, a request to move goods, a task for a person): the
   document is created and submitted together with its key, in one transaction.
-* **A change** (stock reserved for an order, a purchase called off): first a closed task on the
-  document says "pump for SAL-ORD-1: 6 → 10" and carries the key, then the quantity is brought to
-  the number in it. Doing that twice leads to the same number.
+* **A change** (stock reserved for an order, a purchase called off, a production begun later):
+  first a closed task on the document says "pump for SAL-ORD-1: 6 → 10" and carries the key, then
+  the quantity is brought to the number in it. Doing that twice leads to the same number.
 
 What ERPNext has no document for becomes a task for a person on the order it is about: to expedite
 a purchase, to tell a customer, and to keep goods that are still on their way for one order. Goods
@@ -34,6 +34,7 @@ from tracer.entrypoints.erpnext.export import SALE, ErpNextSettings, Item, items
 ARROW: Final = " → "
 UNDO: Final = "-undo"
 RESERVATION: Final = "Stock Reservation Entry"
+WORK: Final = "Work Order"
 
 
 class Operations:
@@ -62,11 +63,15 @@ class Operations:
                     await self._purchase(key, payload)
                 case "create_production_order":
                     await self._produce(key, payload)
+                case "cancel_purchase" if "product" in payload:
+                    await self._cancel_part(key, payload)
                 case "cancel_purchase":
                     await self._change(
                         key, "Purchase Order", payload["shipment"], {"cancel": payload["shipment"]},
                         "called off, its goods would come too late",
                     )  # fmt: skip
+                case "reschedule_production":
+                    await self._begin_later(key, payload)
                 case "expedite_shipment":
                     number = payload["shipment"].partition("/")[0]
                     await self._task(key, "Purchase Order", number, "Ask for a faster delivery")
@@ -94,9 +99,14 @@ class Operations:
                     await self._erpnext.update(doctype, document["name"], {"docstatus": CANCELLED})
                 return True
             note = json.loads(document[NOTE] or "{}")
-            if "cancel" in note:
+            if "cancel" in note or "line" in note:
                 raise RefusedError("a cancelled purchase has to be ordered again by a person")
-            if "to" not in note:
+            if "begins" in note:
+                if await self._erpnext.created(key + UNDO) is None:
+                    back = note | {"begins": note["was"], "was": note["begins"]}
+                    await self._write_down(key + UNDO, WORK, note["move"], back, _moved(back))
+                    await self._erpnext.update("ToDo", document["name"], {"status": "Cancelled"})
+            elif "to" not in note:
                 await self._erpnext.update("ToDo", document["name"], {"status": "Cancelled"})
             elif await self._erpnext.created(key + UNDO) is None:
                 level = sum(e["reserved_qty"] for e in await self._reserved(note))
@@ -162,7 +172,7 @@ class Operations:
         working = await ask("Manufacturing Settings", "default_wip_warehouse")
         site = payload.get("to_site") or done
         same = self._settings.same_place
-        await self._erpnext.create_once(key, "Work Order", {
+        await self._erpnext.create_once(key, WORK, {
             "production_item": item.row["name"],
             "bom_no": item.row["default_bom"],
             "qty": item.measure.back(payload["quantity"]),
@@ -177,7 +187,7 @@ class Operations:
 
     async def _keep(self, key: str, payload: Mapping[str, str], verb: str) -> None:
         comes = payload.get("shipment") or payload.get("from_production")
-        doctype = "Work Order" if "production" in payload else SALE
+        doctype = WORK if "production" in payload else SALE
         goes = payload.get("production") or payload["order"]
         what = f"{payload['quantity']} x {payload['product']} from {comes}"
         await self._task(key, doctype, goes, f"{verb} {what} for {goes}")
@@ -205,8 +215,83 @@ class Operations:
             await self._erpnext.delete("ToDo", task["name"])
             raise
 
+    async def _cancel_part(self, key: str, payload: Mapping[str, str]) -> None:
+        number, item = payload["shipment"], await self._item(payload["product"])
+        lines = [e for e in await self._bought(number) if e["item_code"] == item.row["name"]]
+        what = item.row["item_name"]
+        if len(lines) != 1:
+            raise RefusedError(f"{what} is on {len(lines)} lines of {number}; change it there")
+        [line] = lines
+        less = round(item.measure.back(payload["quantity"]) / line["conversion_factor"], 6)
+        if line["conversion_factor"] != 1 and less != int(less):
+            raise RefusedError(f"{what} was bought by the {line['uom']}, {less:g} cannot be split")
+        leaves = line["qty"] - less
+        if leaves < line["received_qty"]:
+            raise RefusedError(f"only {line['qty']:g} {line['uom']} of {what} were ordered")
+        note = {"line": line["name"], "of": number, "leaves": leaves}
+        text = f"{what}: {line['qty']:g}{ARROW}{leaves:g} {line['uom']}, the rest comes too late"
+        await self._change(key, "Purchase Order", number, note, text)
+
+    async def _begin_later(self, key: str, payload: Mapping[str, str]) -> None:
+        """A submitted Work Order may still be moved. Its Job Cards stay where they are, ERPNext
+        has no way to move them along: then the note stays open, as a task for a person."""
+        found = await self._erpnext.rows(
+            WORK, [["name", "=", payload["production"]], ["docstatus", "=", SUBMITTED]],
+            "status", "planned_start_date",
+        )  # fmt: skip
+        if not found or found[0]["status"] not in ("Submitted", "Not Started"):
+            raise RefusedError(f"{payload['production']} has started, or was never submitted")
+        begins = datetime.fromisoformat(payload["starts_at"]).astimezone(await self._zone())
+        was = found[0]["planned_start_date"]
+        cards = await self._erpnext.rows("Job Card", [["work_order", "=", payload["production"]]])
+        note = {
+            "move": payload["production"],
+            "was": was,
+            "begins": f"{begins:%Y-%m-%d %H:%M:%S}",
+            "cards": bool(cards),
+        }
+        await self._change(key, WORK, payload["production"], note, _moved(note))
+
+    async def _begin(self, note: Row) -> str:
+        [order] = await self._erpnext.rows(
+            WORK, [["name", "=", note["move"]]], "planned_start_date", "planned_end_date"
+        )
+        was, begins = order["planned_start_date"], note["begins"]
+        if was != begins:
+            values = {"planned_start_date": begins}
+            if end := order["planned_end_date"]:
+                read = datetime.fromisoformat
+                values["planned_end_date"] = str(read(end) + (read(begins) - read(was)))
+            await self._erpnext.update(WORK, note["move"], values)
+        return str(note["move"])
+
+    async def _bought(self, number: str) -> list[Row]:
+        return await self._erpnext.rows(
+            "Purchase Order Item", [["parent", "=", number]],
+            "item_code", "qty", "received_qty", "rate", "uom", "conversion_factor",
+            "schedule_date", of="Purchase Order",
+        )  # fmt: skip
+
+    async def _leave(self, note: Row) -> str:
+        """That much of a line. ERPNext wants to see every line that stays."""
+        lines = await self._bought(note["of"])
+        before = {e["name"]: e["qty"] for e in lines}
+        if before.get(note["line"], 0) != note["leaves"]:
+            quantities = before | {note["line"]: note["leaves"]}
+            same = ("item_code", "rate", "uom", "conversion_factor", "schedule_date")
+            asked = [
+                {"docname": e["name"], "qty": quantities[e["name"]], **{k: e[k] for k in same}}
+                for e in lines
+            ]
+            await self._erpnext.run(
+                "erpnext.controllers.accounts_controller.update_child_qty_rate",
+                parent_doctype="Purchase Order", parent_doctype_name=note["of"],
+                trans_items=json.dumps([e for e in asked if e["qty"] > 0]),
+            )  # fmt: skip
+        return str(note["of"])
+
     async def _write_down(self, key: str, doctype: str, name: str, note: Row, text: str) -> None:
-        more = {NOTE: json.dumps(note), "status": "Closed"}
+        more = {NOTE: json.dumps(note), "status": "Open" if note.get("cards") else "Closed"}
         await self._task(key, doctype, name, text, **more)
 
     async def _reserve(self, key: str, payload: Mapping[str, str], sign: int) -> None:
@@ -277,6 +362,10 @@ class Operations:
             return str(document["name"])
         undone = await self._erpnext.created(key + UNDO)  # then that note has the last word
         note = json.loads((undone[1] if undone else document)[NOTE])
+        if "line" in note:
+            return await self._leave(note)
+        if "begins" in note:
+            return await self._begin(note)
         if "cancel" not in note:
             return await self._bring_to(note, note["to"])
         [purchase] = await self._erpnext.rows(
@@ -320,10 +409,18 @@ class Operations:
         )  # fmt: skip
         return float(sum(b["actual_qty"] - b["reserved_stock"] for b in found))
 
+    async def _zone(self) -> ZoneInfo:
+        return ZoneInfo(await self._erpnext.setting("System Settings", "time_zone"))
+
     async def _day(self, days: int) -> str:
         """Where ERPNext is: it refuses a document that is due yesterday."""
-        zone = ZoneInfo(await self._erpnext.setting("System Settings", "time_zone"))
-        return f"{datetime.now(zone) + timedelta(days=days):%Y-%m-%d}"
+        return f"{datetime.now(await self._zone()) + timedelta(days=days):%Y-%m-%d}"
+
+
+def _moved(note: Row) -> str:
+    cards = "; its job cards have to be moved too" if note["cards"] else ""
+    numbers = f"{note['was']}{ARROW}{note['begins']}"
+    return f"begins {numbers}, so that another one can use the machine{cards}"
 
 
 def _said(note: Row) -> str:

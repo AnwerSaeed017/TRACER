@@ -43,7 +43,7 @@ KIND_WORDS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
         "ناقص", "نقائص", "معیار/تفصیلات/specification & پورا نہیں/مطابق نہیں/پر پورا", "خراب مال", "معیار کا مسئلہ", "کوالٹی & خراب", "kharab maal", "quality & kharab", "quality ka masla",
     )),
     ("supplier_failure", (
-        "*bankrupt", "*insolven", "factory fire", "plant shutdown", "cannot fulfil", "unable to fulfil",
+        "*bankrupt", "*insolven", "factory fire", "plant shutdown", "cannot fulfil", "unable to fulfil", "production/plant/factory & stopped/halted/suspended/stands still/standing still/shut down",
         "zahlungsunfähig", "konkurs", "brand in", "großbrand", "werksbrand", "produktionsstillstand", "produktionsausfall", "produktion & eingestellt", "produktion steht", "können & nicht liefern", "nicht lieferfähig",
         "faillite", "redressement judiciaire", "liquidation judiciaire", "dépôt de bilan", "cessation de paiement", "insolvab", "incendie", "arrêt de production", "arrêt de la production", "usine & fermée", "en mesure de livrer", "en mesure de fournir",
         "quiebra", "suspensión de pagos", "concurso de acreedores", "incendio", "parada de producción", "producción & detenida", "producción & parada", "no podemos suministrar", "no podemos cumplir", "fábrica & cerrada", "planta & cerrada",

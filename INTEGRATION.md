@@ -82,7 +82,7 @@ supported.
 
 In the web app under *Data*. Export the lists your people know, as Excel or CSV, and drop them there:
 products, sites, suppliers, stock, purchase orders, customer orders, supplier prices, bills of
-material, planned production, what else you could make, reservations.
+material, planned production, what else you could make, machines, reservations.
 
 - Column names, dates, numbers and units stay as your system writes them: `Liefertermin`, `31.12.2026`,
   `1.234,50`, `ST`. TRACER proposes which column is what, from the names and from what is in them.
@@ -180,10 +180,14 @@ it nothing is guessed: the line is left out and the case says why.
 **Made here.** `PRODUCT --MADE_FROM--> PRODUCT` is the recipe, `PRODUCTION_ORDER` (`planned_start`,
 `planned_finish`, `status`) with `PRODUCES`, `REQUIRES` and `MADE_AT` is what is planned, and `PRODUCT
 --MADE_AT--> WAREHOUSE` (`days`, `available_quantity`, `cost_per_unit`) is what could be made besides. A
-late component then delays what is made from it, and the orders that wait for that.
+late component then delays what is made from it, and the orders that wait for that. With
+`--OCCUPIES--> WORK_CENTER` from a production order or a product, what is late also waits until that
+machine is free, and a plan can let work that is not urgent begin later. State the busiest machine of
+each; `parallel` says how many productions it works on at the same time.
 
 **Calling off a purchase** is proposed only if the shipment has both a `cancellation_fee` (0 is an answer)
-and a `purchase_value`.
+and a `purchase_value`. Part of it, if every `CARRIES` states the `value` of its goods; `sold_in` says
+that only whole boxes can be called off.
 
 **Keep it fresh.** Before anything is carried out, a plan is checked again on the newest data, so an
 old export leads to plans being refused or, worse, to stock that is no longer there. Hourly is a good
@@ -226,7 +230,8 @@ flow in your middleware) with three calls. Tell TRACER where it is with the `CON
 | `allocate_inbound`, `release_inbound` | ERP | `product`, `shipment` or `from_production`, for whom |
 | `create_purchase_order` | ERP | `product`, `supplier`, `to_site` (where it is needed) |
 | `create_production_order` | ERP | `product`, `to_site` (where it is made) |
-| `cancel_purchase` | ERP | `shipment` (no quantity) |
+| `reschedule_production` | ERP | `production`, `starts_at` (no quantity) |
+| `cancel_purchase` | ERP | `shipment`; with `product` and `quantity` it is that part of it, without them all |
 | `expedite_shipment` | ERP | `shipment` (no quantity) |
 | `notify_customer` | ERP | `order`, `new_date` (no quantity) |
 
@@ -271,8 +276,10 @@ send now; look at it before you give it an address to send to.
 | reserve, release stock | reserved quantity of the delivery, with a note on it | stock reservation entry |
 | give arriving goods to an order | *Allocation* on the receipt | a task on the order: ERPNext has no document for it |
 | transfer | internal transfer | material request, for the warehouse to carry out |
-| purchase, call off a purchase | confirmed purchase order, cancelled order | submitted purchase order, cancelled order |
+| purchase, call off a purchase or a part of it | confirmed purchase order; cancelled order, smaller line and receipt | submitted purchase order; cancelled order, smaller line |
 | make | confirmed manufacturing order | submitted work order |
+| begin a production later | scheduled start | planned start; its job cards are a task for a person |
+| machine | work center of the longest work order | workstation of the longest operation, its job capacity |
 | expedite, tell the customer | a to-do for the person in charge | a task |
 
 **What neither system has a field for** are settings of the connector: how much a supplier can deliver
@@ -309,10 +316,11 @@ against. Every change is a new version, and every plan records the version it wa
 
 ## Limits today
 
-- Production: it is known when components are there and how long making something takes, not whether a
-  machine or a shift is free. A planned production order is not split.
+- Production: one machine per production, the busiest, and busy for as long as the production takes.
+  Planned work can begin later, never earlier, and is not split. Shifts and holidays are not known.
 - Plans count in one currency; other currencies need a rate in the rules.
-- Calling off a purchase means the whole purchase, not a part of it.
 - The keyword reader can be misled by text written to mislead it. It cannot do more than open a case: a
   person approves every plan.
-- Emails are read in English. Lists can be in any language.
+- Without a language model, emails are read in English and eleven more languages: German, French,
+  Spanish, Italian, Portuguese, Dutch, Polish, Turkish, Arabic, Chinese and Urdu. Of 88 emails that a
+  model wrote in these languages it named the kind of 81; 4 of 22 harmless ones were taken for a problem.

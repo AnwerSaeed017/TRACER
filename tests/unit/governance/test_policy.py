@@ -44,11 +44,17 @@ def test_round_trip() -> None:
     assert Policy.from_json(policy.to_json()) == policy
 
 
+def test_rules_from_before_purchases_could_be_late_mean_what_they_meant() -> None:
+    old = Policy.from_json({"scenarios": [["as estimated", 60, 0], ["lasts longer", 40, 5]]})
+    assert old.scenarios == (("as estimated", 60, 0, 0), ("lasts longer", 40, 5, 0))
+
+
 @pytest.mark.parametrize(
     "changes",
     [
         {"unknown_setting": 1},
         {"scenarios": [["only", 90, 0]]},
+        {"scenarios": [["a purchase is never early", 100, 0, -1]]},
         {"scenarios": "abc"},
         {"scenarios": 5},
         {"approval_limits": {"boss": "1"}},

@@ -28,6 +28,10 @@ export function RulesPage({ me }: PageProps) {
       assumed_delay_days: Object.fromEntries(
         Object.keys(s.assumed_delay_days).map((k) => [k, Number(text(`delay-${k}`))]),
       ),
+      scenarios: s.scenarios.map(([name], i) => [
+        name,
+        ...["weight", "days", "purchase"].map((field) => Number(text(`${field}-${i}`))),
+      ]),
     };
     void action.run("save", async () => set(await call<Policy>("PATCH", "/policy", changes)));
   };
@@ -117,6 +121,45 @@ export function RulesPage({ me }: PageProps) {
           <legend>Costs</legend>
           {amount("penalty", "A late day costs, if the order does not say", s.default_penalty_per_day, true)}
         </fieldset>
+        <fieldset disabled={locked} className="futures">
+          <legend>Futures every plan is tested against</legend>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Future</th>
+                <th scope="col">Weight in %, 100 together</th>
+                <th scope="col">Days the delay is longer</th>
+                <th scope="col">Days a new purchase is late</th>
+              </tr>
+            </thead>
+            <tbody>
+              {s.scenarios.map(([name, weight, days, purchase], i) => (
+                <tr key={name}>
+                  <th scope="row">{words(name)}</th>
+                  {(
+                    [
+                      ["weight", "weight", weight, 1, 100],
+                      ["days", "days longer", days, -365, 365],
+                      ["purchase", "days a purchase is late", purchase, 0, 365],
+                    ] as const
+                  ).map(([field, label, value, min, max]) => (
+                    <td key={field}>
+                      <input
+                        name={`${field}-${i}`}
+                        aria-label={`${words(name)}: ${label}`}
+                        type="number"
+                        min={min}
+                        max={max}
+                        defaultValue={value}
+                        required
+                      />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </fieldset>
         {locked ? (
           <p className="hint">Only an administrator can change these rules.</p>
         ) : (
@@ -130,27 +173,6 @@ export function RulesPage({ me }: PageProps) {
           </p>
         )}
       </form>
-      <section>
-        <h2>Scenarios every option is tested against</h2>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Scenario</th>
-              <th scope="col">Weight</th>
-              <th scope="col">Compared with the estimate</th>
-            </tr>
-          </thead>
-          <tbody>
-            {s.scenarios.map(([name, weight, days]) => (
-              <tr key={name}>
-                <th scope="row">{words(name)}</th>
-                <td>{weight}%</td>
-                <td>{days === 0 ? "as estimated" : `${Math.abs(days)} days ${days < 0 ? "shorter" : "longer"}`}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
     </main>
   );
 }

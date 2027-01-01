@@ -3,31 +3,36 @@ import { Company, expect, test } from "./companies";
 /* Before anybody has an account, and on the first day with an empty company. */
 
 test("a visitor changes the example, and the plan changes with it", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("link", { name: "See how it works on a late delivery" }).click();
-  await expect(page.getByRole("heading", { name: "2 of 3 customers would wait" })).toBeVisible();
+  await page.goto("/"); // nobody has worked here before, so this is where one begins
+  await expect(page.getByRole("heading", { name: "A supplier is late. Know what to do next." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "City Hospital and Lakeside Pumps would wait" })).toBeAttached();
   await expect(page.locator("mark")).toHaveText(["PO-1048", "7 days later"]);
 
-  const board = page.locator(".compared");
   const steps = page.locator(".steps");
-  await expect(steps).toContainText("Transfer 10 x ball bearing 6204 from Bremen to Hamburg");
-  await page.getByRole("button", { name: "Approve this plan" }).click();
-  await expect(steps).toContainText("In this example nothing was sent anywhere");
+  const approve = page.getByRole("button", { name: "Approve this plan" });
+  await expect(steps).toContainText("Transfer 60 x ball bearing 6204 from Bremen to Hamburg");
+  await page.getByRole("navigation").getByRole("button", { name: "Approve" }).click();
+  await approve.click();
+  await expect(page.getByText("Here nothing was sent anywhere")).toBeVisible();
+  await expect(steps).toContainText("confirmed purchase order");
 
-  await board.getByLabel("Safest in the worst case").check(); // another plan is not approved yet
-  await expect(page.getByRole("button", { name: "Approve this plan" })).toBeEnabled();
-  await expect(steps).toContainText("Buy 180 x ball bearing 6204");
+  await page.getByLabel(/^Safest in the worst case/).check(); // another plan is not approved yet
+  await expect(approve).toBeEnabled();
+  await expect(steps).toContainText("Buy 130 x ball bearing 6204");
 
   await page.getByLabel("Bremen may give some of its stock").uncheck();
   await expect(steps).not.toContainText("Bremen to Hamburg");
   await page.getByRole("button", { name: "nothing", exact: true }).click();
-  await expect(page.getByText("The plan you chose does not need them")).toBeVisible();
-  await page.getByRole("button", { name: "Start over" }).click();
-  await page.getByRole("button", { name: "14 days" }).click();
+  await expect(page.getByText("The plan you chose does not need them")).toBeAttached();
+  await page.getByRole("button", { name: "no limit" }).click();
+  const late = page.getByRole("slider").first(); // the same as pulling the ship
+  await late.focus();
+  await late.press("End");
   await expect(page.locator("mark").nth(1)).toHaveText("14 days later");
-  await expect(page.locator(".twice")).toContainText("Proposed today");
+  await late.press("Home");
+  await expect(page.getByRole("heading", { name: "City Hospital would wait" })).toBeAttached();
 
-  await page.getByRole("link", { name: "Connect your ERP" }).click(); // needs an account
+  await page.getByRole("link", { name: "Odoo 18" }).click(); // needs an account
   await expect(page.getByText("Use an access token")).toBeVisible();
 });
 

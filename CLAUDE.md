@@ -37,7 +37,8 @@ migrations/      Alembic revisions (0001_baseline.py, 0002_...)
 tests/           unit/ integration/ architecture/ evaluation/ (real models, run by hand),
                  connectors/ (a real Odoo, a real ERPNext), deployment.py (a running installation
                  from outside, load)
-apps/web/        the web app: React + TypeScript, built into static files the API serves
+apps/web/        the web app: React + TypeScript, built into static files the API serves;
+                 src/tour/ is the introduction, src/tour/world/ its 3D sea (three.js, loaded only there)
 INTEGRATION.md   how a company connects its systems (its example is imported by a test)
 Dockerfile, compose.yaml   one image for API and worker; a trial with a simulated ERP
 decision_logs/   one document per module: what was built, why, how to learn it (local, git-ignored)
@@ -196,6 +197,7 @@ One shared core for every customer; customers differ by **data**, not by code fo
   the ERP has had time to show it, and names the case it comes from. Dismissing that case removes it.
 - A new disruption that breaks an earlier plan's promise brings the order back; the new plan replaces
   the broken hold in the same step. An executed purchase is never forgotten.
+- A supplier's date is a promise, not a fact: in the longer futures of the policy new purchases are late too.
 - Missing data is a *gap*, a filled-in value an *assumption*; both are shown to whoever decides.
 - Before execution everything is derived again from today's data; a plan that is no better than doing
   nothing is dropped.
@@ -246,7 +248,8 @@ One shared core for every customer; customers differ by **data**, not by code fo
   otherwise.
 - Unit and workflow tests use fake models only; real models run only in evaluations.
 - Evaluation: held-out cases are measured, never used to improve a prompt or a word list. Report
-  ranges over runs, and always the baseline next to the model.
+  ranges over runs, and always the baseline next to the model. Repeat a surprising number on fresh random
+  cases before acting on it: 20 per group once showed a loss that 100 showed to be a gain.
 - Reasoning capabilities (abduction, induction, deduction, counterfactual) live outside
   LangGraph and return structured results with evidence ids, assumptions and uncertainty.
   LangGraph nodes are thin: read state, call one application service, return changed fields.
@@ -293,7 +296,8 @@ One shared core for every customer; customers differ by **data**, not by code fo
 | Architecture | `tests/architecture/` | Import contracts hold |
 | Browser | `apps/web/e2e/` | A fresh Docker installation, one company per scenario; what a buyer does, by role |
 | Real ERP | `tests/connectors/` | `bash tests/connectors/trial.sh odoo` or `erpnext`: every operation twice and undone, then two full cases |
-| Evaluation | `tests/evaluation/` | `uv run python -m tests.evaluation`; costs model calls, not in CI. The parts without a model: `uv run pytest tests/evaluation/parts.py -s` |
+| Failover | `tests/failover/` | `bash tests/failover/trial.sh`: the leading database server is killed in the middle of work |
+| Evaluation | `tests/evaluation/` | `uv run python -m tests.evaluation`; costs model calls, not in CI. The parts without a model: `uv run pytest tests/evaluation/parts.py -s`; 800 disruptions against a spreadsheet: `... tests.evaluation scenarios` |
 
 - Test behaviour and failure paths, not implementation details. Every bug fix starts with a
   failing test.

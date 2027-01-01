@@ -44,7 +44,7 @@ export class Company {
     const wrong: string[] = [];
     page.on("pageerror", (error) => wrong.push(String(error)));
     page.on("close", () => expect(wrong).toEqual([]));
-    await page.goto("/");
+    await page.goto("/#/cases");
     await page.getByText("Use an access token").click();
     await page.getByLabel("Access token").fill(token);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();

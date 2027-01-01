@@ -186,8 +186,10 @@ test("an administrator imports data and changes a rule", async ({ at }) => {
 
   await admin.goto("/#/rules");
   await admin.getByLabel("Port congestion").fill("9");
+  await admin.getByLabel("Lasts longer: days a purchase is late").fill("4");
   await admin.getByRole("button", { name: "Save as version 1" }).click();
   await expect(admin.getByRole("button", { name: "Save as version 2" })).toBeVisible();
+  await expect(admin.getByLabel("Lasts longer: days a purchase is late")).toHaveValue("4");
 });
 
 test("a viewer sees everything and can change nothing", async ({ at }) => {
@@ -207,7 +209,8 @@ test("a viewer sees everything and can change nothing", async ({ at }) => {
   await viewer.getByRole("button", { name: /Suppliers$/ }).click();
   await viewer.getByRole("link", { name: /Milano Pompe/ }).click();
   await viewer.getByRole("button", { name: "Source" }).first().click();
-  await viewer.getByRole("button", { name: "Open document" }).click();
+  // A fact the next import confirmed has two documents.
+  await viewer.getByRole("button", { name: /^Open document/ }).first().click();
   await expect(viewer.getByRole("dialog")).toContainText("received");
 });
 
@@ -229,7 +232,7 @@ test("deciding on a phone", async ({ at }) => {
 });
 
 test("a visitor tries the demo with one click", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#/cases");
   await page.getByRole("button", { name: "Approver" }).click();
   await page.getByRole("button", { name: /Vessels wait about a week/ }).click();
   await open(page, "Vessels wait about a week at the Port of Karachi");
@@ -238,7 +241,7 @@ test("a visitor tries the demo with one click", async ({ page }) => {
 });
 
 test("a late component stops what is made from it", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#/cases");
   await page.getByRole("button", { name: "Approver" }).click();
   await page.getByRole("button", { name: /SHIP-505 is held at the border/ }).click();
   await open(page, "SHIP-505 is held at the border for twelve days");
@@ -276,7 +279,7 @@ test("finding one's way: the menu leaves a form, a search can be repeated, a wro
 
 test("signing in with the company's own account", async ({ page, context }) => {
   const signIn = async (name: string) => {
-    await page.goto("/");
+    await page.goto("/#/cases");
     await page.getByRole("button", { name: "Sign in with Acme" }).click();
     await page.getByLabel("Username or email").fill(name);
     await page.getByRole("textbox", { name: "Password" }).fill(settings.KEYCLOAK_PASSWORD!);

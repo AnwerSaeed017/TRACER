@@ -18,8 +18,9 @@ through the existing ERP/WMS and confirms the result.
 3. **Explains why**, by weighing quoted evidence for and against each possible cause. "Not
    established" is an answer.
 4. **Plans** with a constraint solver: move stock, buy elsewhere, make more, expedite, call off a late
-   purchase. A few options, each tested against several scenarios and recalculated by independent code
-   before anyone sees it. A late component delays what is made from it.
+   purchase or a part of it. A few options, each tested against several futures, in which the delay lasts
+   longer and a new supplier is late too, and recalculated by independent code before anyone sees it. A
+   late component delays what is made from it, and a machine makes one thing at a time.
 5. **Asks** a person who is allowed to decide, for exactly this plan.
 6. **Carries it out** in the ERP and WMS once, also when an answer gets lost, and undoes it if a step
    is refused. Connectors for Odoo 18 and ERPNext 15 are included; without one, the case is a list of
@@ -45,8 +46,10 @@ export CONNECTORS='[
 docker compose --profile demo up --build --detach
 ```
 
-Open <http://127.0.0.1:8000>, look around as *Approver* and let something happen to the demo company.
-Its ERP and WMS are simulated.
+Open <http://127.0.0.1:8000>. Whoever is new there sees the introduction first: a voyage past one late
+delivery that the visitor can change, calculated by the real planner, and then the way to connect one's own
+ERP. Behind *Sign in*, look around as *Approver* and let something happen to the demo company. Its ERP and
+WMS are simulated.
 
 ## Requirements
 
@@ -73,7 +76,7 @@ Invalid values stop start-up with a message naming the setting.
 
 | Variable | Default | Notes |
 |---|---|---|
-| `DATABASE_URL` | required | `postgresql+asyncpg://user:password@host:5432/tracer` |
+| `DATABASE_URL` | required | `postgresql+asyncpg://user:password@host:5432/tracer`; encrypted with `?ssl=require`; several servers, of which one leads: `postgresql+asyncpg://user:password@/tracer?host=db1:5432&host=db2:5432&target_session_attrs=read-write` |
 | `TEST_DATABASE_URL` | unset | integration tests only; database name must end in `_test` |
 | `ENVIRONMENT` | `development` | `development`, `test` or `production` (hides `/docs`) |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
@@ -174,6 +177,7 @@ uv run lint-imports
 uv run pytest -n 4                       # integration tests need TEST_DATABASE_URL
 npm --prefix apps/web test
 uv run python -m tests.evaluation        # how good the answers are; uses the configured models
+uv run python -m tests.evaluation scenarios   # 800 disruptions against a careful spreadsheet; no model
 
 # against running installations, with Docker; each starts from nothing
 node apps/web/e2e/environment.mjs && docker compose --env-file apps/web/e2e/.env --profile demo \
@@ -182,7 +186,10 @@ bash tests/connectors/trial.sh odoo      # or erpnext: from the report to the do
 uv run python -m tests.deployment load   # a large company and many readers; see the file
 ```
 
-The last measurement is in [tests/evaluation/results.json](tests/evaluation/results.json).
+The last measurement is in [tests/evaluation/results.json](tests/evaluation/results.json). In 800 invented
+disruptions of eight kinds, the average cost was 5,545 if nobody acts, 1,494 with a careful spreadsheet rule
+and 1,096 with TRACER, which was cheaper than the spreadsheet in 401 cases, equal in 332 and dearer in 67.
+These are simulations against a rule, not savings of a company and not a comparison with a person.
 
 ## Documentation
 

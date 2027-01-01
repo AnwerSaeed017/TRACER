@@ -269,7 +269,7 @@ class _Model:
     ) -> None:
         self.model = cp_model.CpModel()
         self._network = network
-        self._versions = [disruption.later(s.extra_days) for s in scenarios]
+        self._versions = [s.of(disruption) for s in scenarios]
         self._offers = [
             o
             for o in network.offers
@@ -369,9 +369,20 @@ class _Model:
         self.expected = cost * 100 + cp_model.LinearExpr.sum(
             [p * s.percent for p, s in zip(penalties, scenarios, strict=True)]
         )
-        # For one plan, a longer delay is never cheaper: the longest scenario is the worst case.
-        longest = max(range(len(scenarios)), key=lambda i: scenarios[i].extra_days)
-        self.worst = cost + penalties[longest]
+        # For one plan, a longer delay is never cheaper: only a scenario that is the longest in some
+        # way can be the worst case.
+        days = [(s.extra_days, s.purchase_days) for s in scenarios]
+        longest = [
+            i
+            for i, d in enumerate(days)
+            if not any(e != d and e[0] >= d[0] and e[1] >= d[1] for e in days)
+        ]
+        self.worst = cost + penalties[longest[0]]
+        if len({days[i] for i in longest}) > 1:
+            most = self.model.new_int_var(0, LARGEST, "")
+            for i in longest:
+                self.model.add(most >= penalties[i])
+            self.worst = cost + most
 
         self._protect(limits, disruption, scenarios)
 
@@ -467,8 +478,10 @@ class _Model:
         for offer in self._offers_of[product]:
             x = self._source(to, product, SourceKind.OFFER, offer.supplier_id, wanted)
             self._bought[offer.supplier_id, product, to.site_id].append(x)
-            at = now + offer.lead_time_days * DAY
-            self._arrives(to, product, SourceKind.OFFER, offer.supplier_id, at)
+            used = self.used[to.id, product, SourceKind.OFFER, offer.supplier_id]
+            for i, version in enumerate(self._versions):
+                days = offer.lead_time_days + version.purchase_delay_days
+                self._after(to, i, used, now + days * DAY)
             parts.append(x)
         return parts
 
@@ -619,6 +632,7 @@ class _Model:
         self._tick = math.gcd(DAY // micro, *(s // micro for s in spans)) * micro
         latest = max([*moments, network.now], key=lambda m: m)
         slowest = max([o.lead_time_days for o in self._offers], default=0)
+        slowest += max(v.purchase_delay_days for v in self._versions)
         slowest = max([slowest, *(s.transfer_days for s in network.sites)])
         end = self._ticks(latest + slowest * DAY + sum((p.takes for p in self._productions), DAY))
         self._end = end

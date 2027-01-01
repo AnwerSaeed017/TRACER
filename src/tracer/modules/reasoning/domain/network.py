@@ -251,13 +251,15 @@ class Disruption:
     delay_days: Mapping[str, int] = field(default_factory=dict)  # shipment -> days
     unusable_lots: frozenset[str] = frozenset()  # quality hold
     unavailable_suppliers: frozenset[str] = frozenset()
+    purchase_delay_days: int = 0  # what is bought now comes later than its supplier says
 
-    def later(self, days: int) -> "Disruption":
-        """The same disruption, lasting ``days`` longer."""
+    def later(self, days: int, purchase_days: int = 0) -> "Disruption":
+        """The same disruption, lasting ``days`` longer, with new purchases late as well."""
         return Disruption(
             {shipment: max(0, d + days) for shipment, d in self.delay_days.items()},
             self.unusable_lots,
             self.unavailable_suppliers,
+            self.purchase_delay_days + purchase_days,
         )
 
 

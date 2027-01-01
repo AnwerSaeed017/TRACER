@@ -1,5 +1,5 @@
 {
-  "measured_at": "2027-01-01T00:36:04+00:00",
+  "measured_at": "2027-01-01T01:12:56+00:00",
   "prompt_versions": {
     "read_signals": 2,
     "explain_case": 3
@@ -625,7 +625,7 @@
     }
   },
   "scenarios": {
-    "cases": 160,
+    "cases": 800,
     "average_cost": {
       "enough in stock: leave it alone": {
         "nothing": 0,
@@ -634,146 +634,152 @@
         "tracer": 0,
         "tracer_against_spreadsheet": {
           "cheaper": 0,
-          "same": 20,
+          "same": 100,
           "dearer": 0
         }
       },
       "too few goods for three orders": {
-        "nothing": 6614,
-        "first come": 6614,
-        "spreadsheet": 1966,
-        "tracer": 1886,
+        "nothing": 5576,
+        "first come": 5576,
+        "spreadsheet": 1599,
+        "tracer": 1540,
         "tracer_against_spreadsheet": {
-          "cheaper": 2,
-          "same": 18,
+          "cheaper": 7,
+          "same": 93,
           "dearer": 0
         }
       },
       "the other site needs its stock later": {
-        "nothing": 3205,
-        "first come": 3205,
-        "spreadsheet": 987,
-        "tracer": 720,
+        "nothing": 2540,
+        "first come": 2540,
+        "spreadsheet": 839,
+        "tracer": 574,
         "tracer_against_spreadsheet": {
-          "cheaper": 19,
-          "same": 1,
-          "dearer": 0
+          "cheaper": 87,
+          "same": 6,
+          "dearer": 7
         }
       },
       "buy elsewhere, call off the late order": {
-        "nothing": 5867,
-        "first come": 5867,
-        "spreadsheet": 2847,
-        "tracer": 1083,
+        "nothing": 6552,
+        "first come": 6552,
+        "spreadsheet": 2382,
+        "tracer": 1100,
         "tracer_against_spreadsheet": {
-          "cheaper": 20,
+          "cheaper": 100,
           "same": 0,
           "dearer": 0
         }
       },
       "a late part and a busy machine": {
-        "nothing": 3007,
-        "first come": 3007,
-        "spreadsheet": 2902,
-        "tracer": 3007,
+        "nothing": 3480,
+        "first come": 3480,
+        "spreadsheet": 3324,
+        "tracer": 2663,
         "tracer_against_spreadsheet": {
-          "cheaper": 5,
-          "same": 8,
-          "dearer": 7
+          "cheaper": 54,
+          "same": 27,
+          "dearer": 19
         }
       },
       "two deliveries fail, one stock": {
-        "nothing": 14758,
-        "first come": 16174,
-        "spreadsheet": 2640,
-        "tracer": 1840,
+        "nothing": 13672,
+        "first come": 14920,
+        "spreadsheet": 2502,
+        "tracer": 1642,
         "tracer_against_spreadsheet": {
-          "cheaper": 15,
+          "cheaper": 84,
           "same": 0,
-          "dearer": 5
+          "dearer": 16
         }
       },
       "a blocked batch": {
-        "nothing": 5838,
-        "first come": 10006,
-        "spreadsheet": 269,
-        "tracer": 270,
+        "nothing": 6713,
+        "first come": 7238,
+        "spreadsheet": 314,
+        "tracer": 276,
         "tracer_against_spreadsheet": {
-          "cheaper": 7,
-          "same": 11,
-          "dearer": 2
+          "cheaper": 52,
+          "same": 45,
+          "dearer": 3
         }
       },
       "cheap but risky, or dear but certain": {
-        "nothing": 6028,
-        "first come": 6028,
-        "spreadsheet": 1023,
-        "tracer": 1035,
+        "nothing": 5828,
+        "first come": 5828,
+        "spreadsheet": 995,
+        "tracer": 972,
         "tracer_against_spreadsheet": {
-          "cheaper": 3,
-          "same": 13,
-          "dearer": 4
+          "cheaper": 17,
+          "same": 61,
+          "dearer": 22
         }
       }
     },
     "all": {
       "nothing": {
-        "cost": 5665,
+        "cost": 5545,
         "spend": 0,
-        "late_orders": 414,
-        "late_order_days": 4286,
+        "late_orders": 2139,
+        "late_order_days": 20936,
         "made_late_by_it": 0,
         "impossible": 0,
-        "both_scorers_agree": 160
+        "both_scorers_agree": 800
       },
       "first come": {
-        "cost": 6363,
+        "cost": 5767,
         "spend": 0,
-        "late_orders": 423,
-        "late_order_days": 4452,
-        "made_late_by_it": 46,
+        "late_orders": 2151,
+        "late_order_days": 21365,
+        "made_late_by_it": 193,
         "impossible": 0,
-        "both_scorers_agree": 160
+        "both_scorers_agree": 800
       },
       "spreadsheet": {
-        "cost": 1579,
-        "spend": 446,
-        "late_orders": 180,
-        "late_order_days": 1257,
-        "made_late_by_it": 24,
+        "cost": 1494,
+        "spend": 484,
+        "late_orders": 857,
+        "late_order_days": 5347,
+        "made_late_by_it": 118,
         "impossible": 0,
-        "both_scorers_agree": 160
+        "both_scorers_agree": 800
       },
       "tracer": {
-        "cost": 1230,
-        "spend": 455,
-        "late_orders": 149,
-        "late_order_days": 792,
-        "made_late_by_it": 25,
+        "cost": 1096,
+        "spend": 450,
+        "late_orders": 706,
+        "late_order_days": 3403,
+        "made_late_by_it": 122,
         "impossible": 0,
-        "both_scorers_agree": 160
+        "both_scorers_agree": 800
       }
     },
     "tracer_against": {
       "nothing": {
-        "cheaper": 124,
-        "same": 28,
-        "dearer": 8
+        "cheaper": 641,
+        "same": 129,
+        "dearer": 30
       },
       "first come": {
-        "cheaper": 125,
-        "same": 27,
-        "dearer": 8
+        "cheaper": 645,
+        "same": 127,
+        "dearer": 28
       },
       "spreadsheet": {
-        "cheaper": 71,
-        "same": 71,
-        "dearer": 18
+        "cheaper": 401,
+        "same": 332,
+        "dearer": 67
       }
     },
+    "where_the_spreadsheet_was_cheaper": {
+      "cases": 67,
+      "all_together": 30945,
+      "median": 310,
+      "largest": 4596
+    },
     "milliseconds": {
-      "median": 30,
-      "p95": 466
+      "median": 43,
+      "p95": 415
     }
   }
 }

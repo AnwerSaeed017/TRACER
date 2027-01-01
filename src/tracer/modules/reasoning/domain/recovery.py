@@ -36,12 +36,17 @@ class Scenario:
     name: str
     percent: int  # weight; a tenant's assumption, not a measured probability
     extra_days: int  # added to every estimated delay
+    purchase_days: int = 0  # a purchase made now comes this much later than its supplier says
+
+    def of(self, disruption: Disruption) -> Disruption:
+        """What the disruption looks like if this is what happens."""
+        return disruption.later(self.extra_days, self.purchase_days)
 
 
 DEFAULT_SCENARIOS: Final = (
     Scenario("clears early", 20, -2),
     Scenario("as estimated", 50, 0),
-    Scenario("lasts longer", 30, 5),
+    Scenario("lasts longer", 30, 5, 2),
 )
 
 
@@ -155,9 +160,7 @@ def assess(
         outcomes=tuple(
             (
                 s,
-                evaluate(
-                    network, disruption.later(s.extra_days), flows, expedited, cancelled, moves
-                ),
+                evaluate(network, s.of(disruption), flows, expedited, cancelled, moves),
             )
             for s in scenarios
         ),

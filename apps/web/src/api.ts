@@ -57,6 +57,7 @@ export type Option = {
   scenarios: { name: string; percent: number; late_orders: number; total: Amount }[];
   actions: { kind: string; description: string }[];
   flows: Flow[];
+  expedited?: string[];
 };
 
 type Seen = { signal: string; present: boolean; evidence_id: string; quote: string };
@@ -205,7 +206,7 @@ export type Policy = {
     currency: string;
     time_zone: string;
     exchange_rates: Record<string, string>; // one unit of it in the currency above
-    scenarios: [string, number, number][];
+    scenarios: [name: string, weight: number, days: number, purchaseDays: number][];
     assumed_delay_days: Record<string, number>;
     default_penalty_per_day: string;
     horizon_days: number;

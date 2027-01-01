@@ -4,7 +4,7 @@ from enum import IntEnum
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from tracer.entrypoints.http.dependencies import ContainerDep
 from tracer.modules.orchestration.application.example import Question
@@ -13,12 +13,6 @@ router = APIRouter(prefix="/api/v1", tags=["example"])
 
 
 # A few choices instead of any number: every answer can be kept, so nobody can make this expensive.
-class Delay(IntEnum):
-    SHORT = 2
-    WEEK = 7
-    LONG = 14
-
-
 class InStock(IntEnum):
     NONE = 0
     SOME = 60
@@ -32,7 +26,7 @@ class Spend(IntEnum):
 
 class QuestionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    delay_days: Delay = Delay.WEEK
+    delay_days: int = Field(default=7, ge=2, le=14)
     in_stock: InStock = InStock.SOME
     max_spend: Spend | None = None
     transfers: bool = True

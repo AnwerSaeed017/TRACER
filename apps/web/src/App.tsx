@@ -9,7 +9,9 @@ import { NetworkPage } from "./NetworkPage";
 import { RulesPage } from "./RulesPage";
 import { SignIn } from "./SignIn";
 import { SystemPage } from "./SystemPage";
+import { isReturning } from "./identity";
 import { ConnectPage } from "./tour/ConnectPage";
+import { SYSTEMS } from "./tour/systems";
 import { TourPage } from "./tour/TourPage";
 import { useTheme } from "./theme";
 import { useApi } from "./useApi";
@@ -36,16 +38,22 @@ const OpenDocument = createContext<(id: string, quote?: string) => void>(() => {
 export const useOpenDocument = () => useContext(OpenDocument);
 
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-/** #/page, or #/page/one-thing by its id. Only the guide to connecting has places with names. */
+/** Places with a name of their own; everything else on a page is one thing by its id. */
+const PLACES: Partial<Record<keyof typeof PAGES, string[]>> = { cases: ["report"], connect: Object.keys(SYSTEMS) };
 const readRoute = () => {
   const [name = "", id = ""] = location.hash.replace(/^#\/?/, "").split("/");
   const page = (name in PAGES ? name : "cases") as keyof typeof PAGES;
-  return { page, id: page === "connect" || ID.test(id) ? id || undefined : undefined };
+  return { page, id: ID.test(id) || PLACES[page]?.includes(id) ? id : undefined };
 };
+
+/** Somebody new sees what TRACER is, somebody who has worked here before signs in. */
+const KNOWN = "tracer.known";
+const firstPage = () =>
+  location.hash === "" && !isReturning() && !localStorage.getItem(KNOWN) ? "tour" : readRoute().page;
 
 export function App() {
   const [signedIn, setSignedIn] = useState(session.token() !== null);
-  const [page, setPage] = useState(readRoute().page);
+  const [page, setPage] = useState(firstPage);
   useEffect(() => {
     const out = () => setSignedIn(false);
     const changed = () => setPage(readRoute().page);
@@ -56,29 +64,29 @@ export function App() {
       window.removeEventListener("hashchange", changed);
     };
   }, []);
+  useEffect(() => {
+    if (signedIn) localStorage.setItem(KNOWN, "yes");
+  }, [signedIn]);
   if (signedIn) return <Desk />;
   return page === "tour" ? <Visitor /> : <SignIn onDone={() => setSignedIn(true)} />;
 }
 
 /** The introduction is open to people without an account. */
 function Visitor() {
-  const { theme, toggle } = useTheme();
   useEffect(() => {
-    window.document.title = "How it works | TRACER";
+    window.document.title = "TRACER";
     window.scrollTo(0, 0);
   }, []);
   return (
     <>
-      <header className="top">
+      <header className="top open">
         <a className="brand" href="#/tour">
           <img src="/mark.svg" alt="" width="22" height="22" /> TRACER
         </a>
         <nav />
-        <button className="quiet" onClick={toggle}>
-          {theme === "day" ? "Dark" : "Light"}
-          <span className="roomy"> mode</span>
-        </button>
-        <a href="#/cases">Sign in</a>
+        <a className="button" href="#/cases">
+          Sign in
+        </a>
       </header>
       <TourPage />
     </>

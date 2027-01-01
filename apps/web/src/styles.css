@@ -337,6 +337,9 @@ dt { color: var(--ink-2); }
 legend { padding: 0; margin-bottom: 8px; font-weight: 700; }
 .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px 24px; margin-bottom: 26px; align-items: end; }
 .rules input { max-width: 200px; }
+.futures { margin-bottom: 26px; }
+.futures input { width: 90px; }
+.for-it summary { font-weight: 700; color: var(--plan); }
 
 .signin { min-height: 100vh; display: grid; grid-template-columns: minmax(400px, 5fr) 7fr; background: var(--paper); }
 .ways { width: min(440px, 100%); margin: auto; padding: 40px 32px; display: grid; gap: 18px; }
@@ -386,37 +389,108 @@ mark { background: var(--land); color: inherit; padding: 1px 2px; }
 
 /* ------------------------------------------------ introduction and connection */
 
-/* A course on a chart: waypoints on a line that is drawn as far as one has read. */
-.tour { background: var(--paper); }
-.standing { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 28px; padding: 8px 32px; background: var(--land); font-variant-numeric: tabular-nums; }
-.standing span:first-child { flex: 1; }
-.standing b.late { color: color-mix(in srgb, var(--late) 88%, var(--ink)); }
-.standing b { margin: 0 4px; }
+/* A voyage: the world lies behind, the words are on the water. Always at night, whatever the theme. */
+.voyage { color-scheme: dark; position: relative; color: #e9f3f5; background: linear-gradient(#04121c, #1d4c5e 62%, #04161f) fixed; }
+.voyage > canvas { position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.4s; touch-action: pan-y; }
+.voyage.ready > canvas { opacity: 1; }
+.voyage.none > canvas { display: none; }
+.arriving { position: fixed; inset: 0; display: grid; place-items: center; font-size: 17px; }
+.chapter { position: relative; height: 170vh; pointer-events: none; }
+.chapter:first-of-type { height: 135vh; }
+.chapter > div {
+  position: sticky; top: 0; height: 100vh; width: min(560px, 42vw); margin-left: clamp(24px, 5vw, 88px); padding: 76px 0 84px;
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 20px;
+}
+/* A shade behind the words, so that they can be read over any water. */
+.chapter > div::before { content: ""; position: absolute; z-index: -1; inset: 0 -45% 0 calc(-1 * clamp(24px, 5vw, 88px)); background: linear-gradient(90deg, rgb(3 17 25 / 0.88), rgb(3 17 25 / 0.66) 58%, transparent); mask: linear-gradient(transparent, #000 22%, #000 78%, transparent); }
+.chapter > div > * { pointer-events: auto; }
+.chapter h1 { font-size: clamp(38px, 4.7vw, 76px); line-height: 1.04; letter-spacing: -0.025em; }
+.chapter h1 span { display: block; }
+.chapter h2 { font-size: clamp(28px, 3vw, 46px); line-height: 1.1; letter-spacing: -0.02em; text-wrap: balance; }
+.chapter h3 { font-size: 14px; color: inherit; }
+.chapter p, .chapter li { font-size: 16px; line-height: 1.6; text-wrap: pretty; }
+.chapter .lead { font-size: 18px; }
+.chapter button, .chapter a { min-height: 46px; }
+.chapter button { padding-inline: 20px; border-color: #8fb3c0; }
+.chapter button:hover { background: rgb(143 179 192 / 0.22); }
+.chapter button.primary { background: #f0dfa8; border-color: #f0dfa8; color: #0b2230; font-weight: 700; }
+.chapter button.primary:hover { background: #fff0bf; }
+.chapter .bar button { min-width: 76px; background: rgb(143 179 192 / 0.16); border-color: transparent; }
+.chapter .bar button[aria-pressed="true"] { background: #e9f3f5; color: #0b2230; }
+.chapter legend { padding: 0; margin-bottom: 8px; }
+.chapter input[type="checkbox"], .chapter input[type="radio"] { accent-color: #f0dfa8; }
+.chapter .actionlist { gap: 10px; }
+.chapter .actionlist small { font-size: 13px; color: #9fd0f5; animation: surface 0.5s backwards; }
+.chapter .actionlist s { color: #ff8ec4; }
+.chapter .date { display: block; color: #f0dfa8; font-size: 20px; font-variant-numeric: tabular-nums; }
+.late-by { display: grid; gap: 10px; width: min(400px, 100%); }
+.late-by b { color: #ff8ec4; }
+.chapter input[type="range"] { appearance: none; width: 100%; min-height: 44px; margin: -10px 0; padding: 0; border: 0; background: none; cursor: grab; }
+.chapter input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: repeating-linear-gradient(90deg, #cfe3e9 0 2px, rgb(207 227 233 / 0.35) 2px calc((100% - 2px) / 12)); }
+.chapter input[type="range"]::-moz-range-track { height: 2px; background: rgb(207 227 233 / 0.5); }
+.chapter input[type="range"]::-webkit-slider-thumb { appearance: none; width: 30px; height: 30px; margin-top: -14px; border: 0; border-radius: 50%; background: #ff3f9d; box-shadow: 0 0 0 7px rgb(255 63 157 / 0.25); }
+.chapter input[type="range"]::-moz-range-thumb { width: 30px; height: 30px; border: 0; border-radius: 50%; background: #ff3f9d; }
+.exits { width: min(440px, 100%); }
+.exits label { display: grid; grid-template-columns: auto 1fr auto; column-gap: 4px; padding: 10px 0; border-top: 1px solid rgb(143 179 192 / 0.35); cursor: pointer; }
+.exits label:has(:checked) b { color: #f0dfa8; }
+.exits span { font-variant-numeric: tabular-nums; }
+.exits small { grid-column: 2 / -1; font-size: 14px; color: #b9d0d8; }
+.exits input { margin-top: 4px !important; }
+.mail pre { margin: 0; font: inherit; font-size: 17px; line-height: 1.7; white-space: pre-wrap; padding-left: 20px; border-left: 2px solid #f0dfa8; }
+.mail mark { white-space: nowrap; }
+.voyage mark { padding: 1px 5px; background: #f0dfa8; color: #0b2230; }
+.joining { padding-left: 24px; display: grid; gap: 8px; }
+.joining b { color: #f0dfa8; }
+.docks { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
+.docks a { display: inline-flex; align-items: center; padding: 8px 18px; border-radius: 3px; background: #f0dfa8; color: #0b2230; font-weight: 700; text-decoration: none; }
+.docks a:hover { background: #fff0bf; }
+
+.places p { position: fixed; z-index: 1; left: 0; top: 0; visibility: hidden; padding: 5px 11px; border-radius: 3px; background: rgb(3 17 25 / 0.72); font-size: 13px; white-space: nowrap; pointer-events: none; }
+.places p::after { content: ""; position: absolute; left: 50%; top: 100%; height: 16px; border-left: 1px solid rgb(233 243 245 / 0.6); }
+.places .late { background: #a5175f; color: #fff; }
+.places .served { background: #f0dfa8; color: #0b2230; }
+.places .pull { background: #f0dfa8; color: #0b2230; }
+.top.open { position: fixed; inset: 0 0 auto; background: linear-gradient(rgb(3 17 25 / 0.6), transparent); padding: 16px clamp(16px, 5vw, 88px) 16px clamp(24px, 5vw, 88px); }
+.top.open .button { border-color: #cfe3e9; padding-inline: 20px; }
+.top.open .button:hover { background: rgb(143 179 192 / 0.25); }
+
+/* Connecting: the steps, and beside them the island on which they stand. */
+.anchorage { display: grid; grid-template-columns: minmax(0, 980px) minmax(0, 1fr); background: var(--paper); }
+.anchorage > aside { order: 2; position: sticky; top: 0; height: 100vh; overflow: hidden; background: linear-gradient(#1d5f86, #7fb0bb 45%, #06303f); }
+.anchorage > aside canvas { width: 100%; height: 100%; opacity: 0; transition: opacity 1s; }
+.anchorage.ready > aside canvas { opacity: 1; }
+.anchorage .places p { position: absolute; color: #e9f3f5; }
+.anchorage .places .served { color: #0b2230; }
+
+.logbook { position: fixed; z-index: 3; right: 20px; top: 50%; translate: 0 -50%; display: grid; justify-items: end; }
+.logbook button { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 0; border: 0; background: none; font-size: 12px; }
+.logbook button:hover { background: none; }
+.logbook button::after { content: ""; width: 22px; height: 2px; background: #cfe3e9; opacity: 0.55; transition: width 0.3s, opacity 0.3s; }
+.logbook span { opacity: 0; transition: opacity 0.25s; text-shadow: 0 0 8px #04121c; }
+.logbook:hover span, .logbook :focus-visible span, .logbook [aria-current] span { opacity: 1; }
+.logbook [aria-current]::after { width: 44px; opacity: 1; background: #f0dfa8; }
+.reckoning { position: fixed; z-index: 2; right: 24px; bottom: 22px; display: flex; gap: 32px; padding: 14px 22px 16px; border-radius: 3px; background: rgb(3 17 25 / 0.72); text-align: right; font-size: 13px; }
+.reckoning[hidden] { display: none; }
+.reckoning small { display: block; margin-top: 2px; font-size: 12px; color: #c3d6df; }
+.reckoning b { display: block; font-size: clamp(30px, 2.6vw, 42px); line-height: 1.2; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.reckoning .late { color: #ff8ec4; }
+.reckoning .plan { color: #9fd0f5; }
+@keyframes surface { from { opacity: 0; transform: translateY(6px); } }
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .chapter:not(:first-of-type, :last-of-type) > div { animation: pass linear both; animation-timeline: view(); }
+    .chapter:last-of-type > div { animation: surfacing linear both; animation-timeline: view(); animation-range: entry 50% entry 100%; }
+    @keyframes surfacing { from { opacity: 0; } }
+    @keyframes pass { 0%, 27% { opacity: 0; } 38%, 62% { opacity: 1; } 73%, 100% { opacity: 0; } }
+  }
+}
+
+/* A course on a chart: waypoints on a line that is drawn as far as one has come. */
 .course { list-style: none; counter-reset: waypoint; position: relative; max-width: 1320px; margin-inline: auto; padding: 0 32px; }
 .course > li { counter-increment: waypoint; position: relative; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px 56px; align-items: center; padding: 72px 0 72px 64px; }
 .course > li::before { content: counter(waypoint); position: absolute; z-index: 1; left: 0; top: 74px; width: 32px; height: 32px; display: grid; place-items: center; border: 2px solid var(--ink); border-radius: 50%; background: var(--paper); font-weight: 700; }
 .course > li:not(:last-child)::after { content: ""; position: absolute; left: 15px; top: 106px; bottom: -74px; border-left: 2px dashed var(--ink-2); }
 .course > li > * { min-width: 0; }
-.course > li > div:first-child { display: grid; gap: 16px; align-self: start; justify-items: start; position: sticky; top: 84px; }
-.course h1 { font-size: clamp(28px, 3.1vw, 42px); line-height: 1.15; }
-.course h1 span { display: block; }
-.course > li > div:first-child h2 { font-size: 26px; line-height: 1.2; text-wrap: balance; }
-.course > li > div p { max-width: 62ch; }
-.course fieldset { margin-top: 4px; }
-.tour .bar button { min-height: 40px; }
-.tour .actions > * { min-height: 46px; padding-inline: 20px; }
-.mail { padding: 28px 32px; background: var(--field); border: 1px solid var(--line); display: grid; gap: 14px; transform-origin: top left; animation: arrive 0.6s ease-out backwards; }
-.mail mark { white-space: nowrap; }
-.mail pre { margin: 0; font: inherit; font-size: 16px; line-height: 1.65; white-space: pre-wrap; }
-.mail figcaption { padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
-@keyframes arrive { from { opacity: 0; transform: translateY(-18px) rotate(-1deg); } }
-.compared { display: grid; gap: 22px; }
-.compared .hint { margin-top: -12px; }
-.steps { display: grid; gap: 18px; padding: 24px 28px; background: var(--shallow); font-size: 15px; }
-.twice { display: grid; grid-template-columns: 1fr 1fr; }
-.twice section { padding: 22px 26px; display: grid; gap: 8px; align-content: start; background: var(--shallow); }
-.twice section + section { background: var(--water); border-left: 4px solid var(--plan); }
-.twice s { color: var(--late); }
 .systems { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 10px; }
 .systems li { display: grid; }
 .systems a { display: grid; gap: 6px; align-content: start; padding: 16px 18px; border: 1px solid var(--line); border-radius: 3px; color: inherit; text-decoration: none; }
@@ -510,14 +584,22 @@ code { overflow-wrap: anywhere; }
   .map svg { display: none; }
   .map .center, .map .group { position: static !important; width: auto !important; }
   .map .center { order: -1; }
+  .anchorage { grid-template-columns: minmax(0, 1fr); }
+  .anchorage > aside { order: 0; top: 0; z-index: 1; height: 34vh; }
+  .chapter > div { width: auto; margin: 0; padding: 0 20px 76px; justify-content: flex-end; gap: 14px; }
+  .chapter > div::before { inset: 30% 0 0; background: linear-gradient(transparent, rgb(3 17 25 / 0.82) 22%, rgb(3 17 25 / 0.94)); mask: none; }
+  .chapter p, .chapter li { font-size: 15px; line-height: 1.5; }
+  .chapter .lead { font-size: 16px; }
+  .logbook { display: none; }
+  .reckoning { inset: auto 0 0; justify-content: space-between; padding: 10px 20px; border-radius: 0; background: rgb(3 17 25 / 0.94); text-align: left; }
+  .reckoning b { font-size: 17px; white-space: nowrap; }
+  .reckoning small { display: none; }
+  .places p { font-size: 11px; padding: 3px 7px; }
   .course { padding: 0 16px; }
   .course > li { grid-template-columns: minmax(0, 1fr); padding: 40px 0 8px; }
   .course > li::before, .course > li > div:first-child { position: static; }
   .course > li:not(:last-child)::after { display: none; }
   .course.short > li { padding: 0 0 32px; }
-  .standing { padding: 8px 16px; gap: 2px 16px; font-size: 12px; }
-  .standing span:first-child { flex: 1 0 60%; }
-  .mail, .steps { padding: 20px; }
   .twice { grid-template-columns: minmax(0, 1fr); }
   .twice section + section { border-left: 0; border-top: 4px solid var(--plan); }
   .seachart { position: static; height: 190px; order: -1; }

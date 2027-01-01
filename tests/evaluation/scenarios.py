@@ -1,6 +1,6 @@
-"""Eight situations a buyer knows, twenty times each: what does a plan save, and when does it not?
+"""Eight situations a buyer knows, a hundred times each: what does a plan save, and when not?
 
-    uv run python -m tests.evaluation scenarios        well under a minute, no model, no database
+    uv run python -m tests.evaluation scenarios        a minute, no model, no database
 
 Everybody gets the same facts and the same estimate, and decides at once:
 
@@ -16,6 +16,9 @@ a new supplier is sometimes late as well. Neither the draw nor ``happened``, whi
 came to, uses TRACER's own scenarios or its checker; if everything comes as estimated, both have to
 say the same. The situations are invented, and the spreadsheet is a rule and not a person: this says
 which kind of case is worth it, not what a company will save.
+
+Twenty variations were too few: with them one situation looked like a loss, with a hundred it is a
+clear gain.
 """
 
 import math
@@ -24,6 +27,7 @@ import statistics
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -45,7 +49,7 @@ from tracer.modules.reasoning.domain.network import (
 )
 from tracer.modules.reasoning.domain.recovery import DEFAULT_SCENARIOS, Limits, find_options
 
-VARIATIONS: Final = 20
+VARIATIONS: Final = 100
 ONE: Final = timedelta(days=1)
 
 type Case = tuple[Network, Disruption]
@@ -519,6 +523,58 @@ def draw(r: random.Random, world: Network, disruption: Disruption) -> Truth:
 
 
 def measure() -> dict[str, Any]:
+    """Four situations at a time; 800 cases take about a minute."""
+    with ProcessPoolExecutor(4) as pool:
+        parts = dict(zip(SITUATIONS, pool.map(_one_situation, SITUATIONS), strict=True))
+    everything: dict[str, list[dict[str, float]]] = defaultdict(list)
+    for rows, _ in parts.values():
+        for way, those in rows.items():
+            everything[way] += those
+    milliseconds = [ms for _, times in parts.values() for ms in times]
+    lost = [
+        round(mine["cost"] - theirs["cost"])
+        for mine, theirs in zip(everything["tracer"], everything["spreadsheet"], strict=True)
+        if mine["cost"] - theirs["cost"] > 0.5
+    ]
+    return {
+        "cases": len(SITUATIONS) * VARIATIONS,
+        "average_cost": {
+            name: {way: _average(r["cost"] for r in those) for way, those in rows.items()}
+            | {"tracer_against_spreadsheet": _score(rows["tracer"], rows["spreadsheet"])}
+            for name, (rows, _) in parts.items()
+        },
+        "all": {
+            way: {
+                "cost": _average(x["cost"] for x in rows),
+                "spend": _average(x["spend"] for x in rows),
+                "late_orders": int(sum(x["late_orders"] for x in rows)),
+                "late_order_days": int(sum(x["late_days"] for x in rows)),
+                "made_late_by_it": int(sum(x["harmed"] for x in rows)),
+                "impossible": int(sum(x["impossible"] for x in rows)),
+                "both_scorers_agree": int(sum(x["agrees"] for x in rows)),
+            }
+            for way, rows in everything.items()
+        },
+        "tracer_against": {
+            way: _score(everything["tracer"], rows)
+            for way, rows in everything.items()
+            if way != "tracer"
+        },
+        "where_the_spreadsheet_was_cheaper": {
+            "cases": len(lost),
+            "all_together": sum(lost),
+            "median": round(statistics.median(lost)),
+            "largest": max(lost),
+        },
+        "milliseconds": {
+            "median": round(statistics.median(milliseconds)),
+            "p95": round(statistics.quantiles(milliseconds, n=20)[-1]),
+        },
+    }
+
+
+def _one_situation(name: str) -> tuple[dict[str, list[dict[str, float]]], list[float]]:
+    """What every way of deciding led to in each variation, and how long TRACER took."""
     planner = CpSatPlanner()
     milliseconds: list[float] = []
 
@@ -534,50 +590,18 @@ def measure() -> dict[str, Any]:
         "spreadsheet": spreadsheet,
         "tracer": tracer,
     }
-    result: dict[str, Any] = {}
-    everything: dict[str, list[dict[str, float]]] = defaultdict(list)
-    harmed: dict[str, int] = defaultdict(int)
-    checked: dict[str, int] = defaultdict(int)
-    for name, make in SITUATIONS.items():
-        r = random.Random(f"tracer/{name}")  # noqa: S311
-        here: dict[str, list[dict[str, float]]] = defaultdict(list)
-        for _ in range(VARIATIONS):
-            world, disruption = make(r)
-            truth = draw(r, world, disruption)
-            for way, decide in ways.items():
-                decision = decide(world, disruption)
-                here[way].append(happened(world, decision, truth))
-                checked[way] += _agrees(world, disruption, decision)
-            usual: Any = here["nothing"][-1]["late"]
-            for way in ways:
-                harmed[way] += len(here[way][-1]["late"] - usual)
-        result[name] = {way: _average(r_["cost"] for r_ in rows) for way, rows in here.items()}
-        result[name]["tracer_against_spreadsheet"] = _score(here["tracer"], here["spreadsheet"])
-        for way, rows in here.items():
-            everything[way] += rows
-    return {
-        "cases": len(SITUATIONS) * VARIATIONS,
-        "average_cost": result,
-        "all": {
-            way: {
-                "cost": _average(x["cost"] for x in rows),
-                "spend": _average(x["spend"] for x in rows),
-                "late_orders": int(sum(x["late_orders"] for x in rows)),
-                "late_order_days": int(sum(x["late_days"] for x in rows)),
-                "made_late_by_it": harmed[way],
-                "impossible": int(sum(x["impossible"] for x in rows)),
-                "both_scorers_agree": checked[way],
-            }
-            for way, rows in everything.items()
-        },
-        "tracer_against": {
-            way: _score(everything["tracer"], everything[way]) for way in ways if way != "tracer"
-        },
-        "milliseconds": {
-            "median": round(statistics.median(milliseconds)),
-            "p95": round(statistics.quantiles(milliseconds, n=20)[-1]),
-        },
-    }
+    r = random.Random(f"tracer/{name}")  # noqa: S311
+    rows: dict[str, list[dict[str, float]]] = defaultdict(list)
+    for _ in range(VARIATIONS):
+        world, disruption = SITUATIONS[name](r)
+        truth = draw(r, world, disruption)
+        for way, decide in ways.items():
+            decision = decide(world, disruption)
+            row: dict[str, Any] = happened(world, decision, truth)
+            row["agrees"] = _agrees(world, disruption, decision)
+            rows[way].append(row)  # nothing is the first of the ways
+            row["harmed"] = len(row["late"] - rows["nothing"][-1]["late"])
+    return rows, milliseconds
 
 
 def _agrees(world: Network, disruption: Disruption, d: Decision) -> bool:

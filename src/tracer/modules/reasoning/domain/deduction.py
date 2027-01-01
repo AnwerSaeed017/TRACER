@@ -325,8 +325,10 @@ def evaluate(
                 violations.append(f"SOURCE_EXISTS: {label(flow.source_id)} cannot supply this now")
                 continue
             wanted[offer.supplier_id, offer.product_id, order.site_id] += flow.quantity
-            at = network.now + timedelta(days=offer.lead_time_days)
+            late = disruption.purchase_delay_days
+            at = network.now + timedelta(days=offer.lead_time_days + late)
             why = f"{offer.label} delivers in {offer.lead_time_days} d"
+            why += f" and is {late} d late" if late else ""
         else:
             source = (
                 shipments.get(flow.source_id)

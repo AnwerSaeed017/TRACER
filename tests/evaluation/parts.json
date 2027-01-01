@@ -3,7 +3,7 @@
     "cases": 500,
     "evidence_offered": 6185,
     "evidence_shown": 2543,
-    "median_ms": 0.05,
+    "median_ms": 0.06,
     "over_the_budget": 0,
     "refused_because_facts_do_not_fit": 179,
     "with_every_fact": 321
@@ -16,7 +16,7 @@
         "spaced": 80
       },
       "connections": 1720,
-      "import_seconds": 1.35,
+      "import_seconds": 1.434,
       "names_with_a_typing_mistake": {
         "asked": 200,
         "right_one_suggested": 195,
@@ -24,14 +24,14 @@
         "taken_without_asking": 0
       },
       "resolve_codes": {
-        "median_ms": 5.9,
-        "slowest_of_20_ms": 8.0
+        "median_ms": 6.3,
+        "slowest_of_20_ms": 9.9
       },
       "things": 1162,
       "walk": {
         "connections_median": 45.0,
-        "median_ms": 19.9,
-        "slowest_of_20_ms": 36.1
+        "median_ms": 19.1,
+        "slowest_of_20_ms": 34.2
       }
     },
     "4000 orders": {
@@ -41,7 +41,7 @@
         "spaced": 200
       },
       "connections": 17200,
-      "import_seconds": 11.817,
+      "import_seconds": 11.822,
       "names_with_a_typing_mistake": {
         "asked": 200,
         "right_one_suggested": 197,
@@ -49,14 +49,14 @@
         "taken_without_asking": 0
       },
       "resolve_codes": {
-        "median_ms": 5.8,
-        "slowest_of_20_ms": 7.7
+        "median_ms": 5.6,
+        "slowest_of_20_ms": 8.4
       },
       "things": 6652,
       "walk": {
         "connections_median": 420.0,
-        "median_ms": 76.2,
-        "slowest_of_20_ms": 194.0
+        "median_ms": 76.8,
+        "slowest_of_20_ms": 200.7
       }
     }
   },
@@ -77,10 +77,27 @@
       "weak effect (70 % instead of 60 %)": 11
     }
   },
-  "measured_at": "2026-12-31T17:27+00:00",
+  "machines": {
+    "plans for 40 productions on 2 lines": {
+      "average_cost": {
+        "a_plan_that_forgets_the_machines_promises": 3914,
+        "and_really_costs": 9325,
+        "doing_nothing": 24905,
+        "planner": 4040
+      },
+      "median_seconds": 1.4,
+      "proven_best": 5,
+      "rounds": 8,
+      "slowest_seconds": 17.4
+    },
+    "who gets what and when, 40 productions": 0.002,
+    "who gets what and when, 400 productions": 0.021,
+    "who gets what and when, 4000 productions": 0.431
+  },
+  "measured_at": "2027-01-01T01:23+00:00",
   "memory": {
     "episodes": 1000,
-    "median_ms": 24.5,
+    "median_ms": 24.8,
     "right_one_among_the_3_shown_of_100": {
       "highest": 100,
       "lowest": 100
@@ -89,37 +106,37 @@
       "highest": 100,
       "lowest": 99
     },
-    "slowest_of_20_ms": 116.8
+    "slowest_of_20_ms": 125.5
   },
   "ontology": {
     "resolve": {
-      "median_ms": 1.3,
-      "slowest_of_20_ms": 2.5
+      "median_ms": 1.2,
+      "slowest_of_20_ms": 2.6
     },
-    "seconds_for_20000_things_checked": 0.068
+    "seconds_for_20000_things_checked": 0.07
   },
   "reasoning": {
     "abduction, 8 signals": {
       "median_ms": 0.3
     },
     "counterfactual, 40 orders": {
-      "median_ms": 7.6
+      "median_ms": 8.1
     },
     "counterfactual, 400 orders": {
-      "median_ms": 775.2
+      "median_ms": 794.7
     },
     "deduction, 40 orders": {
       "median_ms": 0.8
     },
     "deduction, 400 orders": {
-      "median_ms": 8.3
+      "median_ms": 8.5
     }
   },
   "retrieval": {
     "code_without_its_hyphen": {
-      "among_the_12_read": 5,
+      "among_the_12_read": 100,
       "asked": 100,
-      "first": 2
+      "first": 100
     },
     "exact_code": {
       "among_the_12_read": 100,
@@ -128,8 +145,8 @@
     },
     "reports": 2000,
     "search": {
-      "median_ms": 90.8,
-      "slowest_of_20_ms": 115.9
+      "median_ms": 87.7,
+      "slowest_of_20_ms": 121.3
     }
   }
 }

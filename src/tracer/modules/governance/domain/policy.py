@@ -25,11 +25,12 @@ _IN_CURRENCY: Final = frozenset(
 class Policy:
     currency: str = "USD"
     time_zone: str = "UTC"  # whose days "due 5 January" means
-    # (name, weight in percent, days added to the estimated delay)
-    scenarios: tuple[tuple[str, int, int], ...] = (
-        ("clears early", 20, -2),
-        ("as estimated", 50, 0),
-        ("lasts longer", 30, 5),
+    # (name, weight in percent, days added to the estimated delay, days a new purchase comes later
+    # than its supplier says)
+    scenarios: tuple[tuple[str, int, int, int], ...] = (
+        ("clears early", 20, -2, 0),
+        ("as estimated", 50, 0, 0),
+        ("lasts longer", 30, 5, 2),
     )
     # Used, and shown as an assumption, when a report does not say how long it will last.
     assumed_delay_days: Mapping[str, int] = field(
@@ -64,10 +65,12 @@ class Policy:
             ) from None
         if not 1 <= len(self.scenarios) <= MAX_SCENARIOS:
             raise InvalidValueError(f"a policy has 1 to {MAX_SCENARIOS} scenarios")
-        if sum(percent for _, percent, _ in self.scenarios) != 100 or any(
-            percent <= 0 for _, percent, _ in self.scenarios
-        ):
+        if sum(s[1] for s in self.scenarios) != 100 or any(s[1] <= 0 for s in self.scenarios):
             raise InvalidValueError("scenario weights must be positive and add up to 100")
+        if any(abs(s[2]) > 365 or not 0 <= s[3] <= 365 for s in self.scenarios):
+            raise InvalidValueError(
+                "a scenario must stay within a year, and a purchase is not early"
+            )
         if not 1 <= self.horizon_days <= 365 or not 1 <= self.plan_valid_hours <= 24 * 30:
             raise InvalidValueError("horizon_days must be 1 to 365, plan_valid_hours 1 to 720")
         if any(not 0 <= d <= self.horizon_days for d in self.assumed_delay_days.values()):
@@ -145,9 +148,9 @@ class Policy:
 
         try:
             if "scenarios" in values:
-                values["scenarios"] = tuple(
-                    (str(name), int(percent), int(days))
-                    for name, percent, days in values["scenarios"]
+                values["scenarios"] = tuple(  # versions from before 2027 say nothing of purchases
+                    (str(name), int(percent), int(days), int(purchase[0]) if purchase else 0)
+                    for name, percent, days, *purchase in values["scenarios"]
                 )
             for name in ("default_penalty_per_day", "dual_approval_above"):
                 if name in values:

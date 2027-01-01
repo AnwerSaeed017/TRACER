@@ -51,6 +51,37 @@ def test_a_hedge_is_found_that_optimising_the_likely_case_would_miss() -> None:
     assert best.worst_total == usd(12_000)
 
 
+def test_a_new_supplier_may_be_late_as_well() -> None:
+    """Delta is cheaper and just in time, Epsilon is dearer and a day early."""
+    world = network(
+        shipments=(shipment("S", 10, arrives=1),),
+        orders=(order("A", 10, due=3, penalty=900),),
+        offers=(offer("delta", 30, days=3), offer("epsilon", 40, days=2)),
+    )
+    late = Disruption({"S": 9})
+    trusting = find_options(PLANNER, world, late, SURE, NO_LIMITS)[0]
+    assert {f.source_id for f in trusting.flows} == {"delta"}
+
+    sometimes = (Scenario("as estimated", 80, 0), Scenario("late too", 20, 0, 1))
+    careful = find_options(PLANNER, world, late, sometimes, NO_LIMITS)[0]
+    assert {f.source_id for f in careful.flows} == {"epsilon"}
+    assert careful.expected_total == usd(400)
+
+
+def test_the_worst_case_may_be_the_late_shipment_or_the_late_purchase() -> None:
+    """Neither future is worse in every way, so the cautious plan has to look at both."""
+    world = network(
+        shipments=(shipment("S", 10, arrives=1, expedite_cost=usd(50), expedite_days_saved=3),),
+        orders=(order("A", 10, due=3, penalty=100),),
+        offers=(offer("delta", 1, days=3),),
+    )
+    futures = (Scenario("ship", 50, 6), Scenario("purchase", 50, 0, 6))
+    options = find_options(PLANNER, world, Disruption({"S": 3}), futures, NO_LIMITS)
+    assert min(o.worst_total.amount for o in options) == 450  # expedited: 4 days late at most
+    assert all(not check(o, do_nothing(world, Disruption({"S": 3}), futures), NO_LIMITS)
+               for o in options)  # fmt: skip
+
+
 def test_free_reshuffling_is_offered_next_to_paid_options() -> None:
     """The urgent, expensive order can take the stock reserved for one that is due much later."""
     world = network(

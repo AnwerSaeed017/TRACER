@@ -29,7 +29,15 @@ flowchart LR
 
 The ways can be combined, for example stock from a WMS list and orders from Odoo. SAP and the other
 systems in the second row were not tried themselves: their usual column names are known, and a person
-confirms every column once.
+confirms every column once. Expect to correct some: of 64 columns of Oracle, NetSuite and the Business Central API, which
+were never used to improve the recognition, the word lists proposed 43 correctly and 11 wrongly.
+
+The page *Connect your systems* in the web app leads an administrator through the same steps, and shows
+which of them are done.
+
+**What TRACER needs around it:** one image (API and worker) and one PostgreSQL 16, on your server or in your
+cloud, on Linux, Windows or macOS with Docker. No message broker, no search engine, no graph database, and
+no internet connection unless you choose a language model outside.
 
 ## The first days
 
@@ -299,8 +307,9 @@ at the end it removes everything again.
 
 In the web app under *Rules*, or `PATCH /api/v1/policy`: the currency and time zone of the company, how much an approver may approve, from which
 amount two people must agree, how long a plan stays valid, what a late day costs if the order does not
-say, how long a disruption is assumed to last if nobody knows, and the scenarios each plan is tested
-against. Every change is a new version, and every plan records the version it was made under.
+say, how long a disruption is assumed to last if nobody knows, and the futures each plan is tested
+against: their weights, how much longer the delay is in each, and how many days a new purchase comes later
+than its supplier says. Every change is a new version, and every plan records the version it was made under.
 
 ## Checklist before going live
 
@@ -308,6 +317,9 @@ against. Every change is a new version, and every plan records the version it wa
 - [ ] If TRACER does not own its database: the migrations create the role `tracer_tenant`, which needs
       `CREATEROLE` once. An application that logs in as somebody else: `GRANT tracer_tenant TO <login>`.
 - [ ] Secrets come from your secret store as environment variables.
+- [ ] If the database must survive the loss of a server: list all its servers in `DATABASE_URL`, see
+      [README.md](README.md#configuration). TRACER then finds the one that leads. Tried by killing the leading
+      server in the middle of work (`bash tests/failover/trial.sh`): nothing was lost or done twice.
 - [ ] Database backups are running, and a restore was tried. The database holds all state.
 - [ ] A test disruption went through report, approval and execution in your ERP's test system.
 - [ ] `/health/ready` is monitored, and somebody looks at *System* when events are waiting.

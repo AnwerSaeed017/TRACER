@@ -43,9 +43,10 @@ def test_it_is_open_and_says_who_waits_and_what_helps(client: TestClient) -> Non
     assert best["recommended"]
     assert late(best["likely"]) == {"SO-314": 4}  # the cheaper of the two waits
     assert [a["description"] for a in best["actions"]][:3] == [
-        "Transfer 10 x ball bearing 6204 from Bremen to Hamburg for SO-311",
-        "Reserve 110 x ball bearing 6204 in stock in Bremen for SO-320",
-        "Buy 50 x ball bearing 6204 from Delta Bearings for Hamburg",
+        # What is certainly there goes to the urgent order.
+        "Transfer 60 x ball bearing 6204 from Bremen to Hamburg for SO-311",
+        "Reserve 60 x ball bearing 6204 in stock in Bremen for SO-320",
+        "Buy 50 x ball bearing 6204 from Delta Bearings for Bremen",
     ]
     # Everybody in time costs more than one late customer: both are shown.
     assert [o["strategy"] for o in others] == ["cautious", "do_nothing"]
@@ -76,7 +77,7 @@ def test_every_question_has_an_answer_that_keeps_its_limits(client: TestClient) 
         assert cost(items[0]) <= cost(nothing)
 
 
-@pytest.mark.parametrize("question", [{"delay_days": 8}, {"max_spend": 123}, {"tenant": "x"}])
+@pytest.mark.parametrize("question", [{"delay_days": 15}, {"max_spend": 123}, {"tenant": "x"}])
 def test_only_the_offered_choices_can_be_asked(client: TestClient, question: Any) -> None:
     assert client.get("/api/v1/example", params=question).status_code == 422
 
